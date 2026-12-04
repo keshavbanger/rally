@@ -1,5 +1,8 @@
 # --- Web framework ---
-fastapi>=0.110.0
+# Pin below fastapi 0.165.1 / opentelemetry-api 1.46.0: opentelemetry-api 1.46.0
+# removed positional args from _logs.get_logger(), causing TypeError in FastAPI NativeTelemetry.
+fastapi>=0.110.0,<=0.165.0
+opentelemetry-api<1.46.0
 uvicorn[standard]>=0.28.0
 
 # --- Database (Supabase Postgres) ---
