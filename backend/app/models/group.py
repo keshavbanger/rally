@@ -3,8 +3,8 @@ from typing import Optional
 
 from geoalchemy2 import Geography
 import sqlalchemy as sa
-from sqlalchemy import ForeignKey, String, Enum as SQLEnum
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy import JSON, ForeignKey, String, Enum as SQLEnum
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -36,6 +36,9 @@ class Group(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     meetup_location = mapped_column(Geography(geometry_type="POINT", srid=4326), nullable=True)
     session_status: Mapped[Optional[SessionStatus]] = mapped_column(
         SQLEnum(SessionStatus, name="sessionstatus"), nullable=True, server_default=sa.text("'CREATED'")
+    )
+    route_data: Mapped[Optional[dict]] = mapped_column(
+        JSONB().with_variant(JSON, "sqlite"), nullable=True
     )
 
     # Relationships

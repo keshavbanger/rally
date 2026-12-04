@@ -1,9 +1,10 @@
+import math
 import uuid
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Dict, List, Optional
 from unittest.mock import MagicMock
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models.enums import ArrivalStatus, GroupStatus, JourneyMode, MemberRole, MemberStatus, SessionStatus
 
@@ -39,6 +40,8 @@ class GroupCreate(BaseModel):
     meetup_name: Optional[str] = Field(None, max_length=255)
     meetup_latitude: Optional[float] = Field(None, ge=-90, le=90)
     meetup_longitude: Optional[float] = Field(None, ge=-180, le=180)
+    join_code: Optional[str] = Field(None, min_length=3, max_length=20)
+    max_members: Optional[int] = Field(None, ge=2, le=50)
 
 
 class GroupJoin(BaseModel):
@@ -61,6 +64,7 @@ class GroupResponse(BaseModel):
     meetup_name: Optional[str] = None
     meetup_latitude: Optional[float] = None
     meetup_longitude: Optional[float] = None
+    route_data: Optional[Dict[str, Any]] = None
     created_at: datetime
     updated_at: datetime
 
@@ -76,6 +80,8 @@ class GroupResponse(BaseModel):
                 data.session_status = SessionStatus.CREATED
             if isinstance(getattr(data, "meetup_name", None), MagicMock):
                 data.meetup_name = None
+            if isinstance(getattr(data, "route_data", None), MagicMock):
+                data.route_data = None
 
         dest = getattr(data, "destination", None) if not isinstance(data, dict) else data.get("destination")
         lat, lng = _extract_coords(dest)
@@ -161,4 +167,33 @@ class SessionStatusTransitionRequest(BaseModel):
 
 class TransferLeadershipRequest(BaseModel):
     new_leader_id: uuid.UUID
+
+
+class GroupRouteLatLng(BaseModel):
+    lat: float = Field(..., ge=-90, le=90)
+    lng: float = Field(..., ge=-180, le=180)
+
+    @field_validator("lat", "lng")
+    @classmethod
+    def _must_be_finite(cls, v: float) -> float:
+        if not math.isfinite(v):
+            raise ValueError("Route coordinate must be finite.")
+        return v
+
+
+class GroupRouteSaveRequest(BaseModel):
+    destination_name: str = Field(..., min_length=1, max_length=255)
+    latitude: float = Field(..., ge=-90, le=90)
+    longitude: float = Field(..., ge=-180, le=180)
+    polyline: List[GroupRouteLatLng] = Field(default_factory=list)
+    waypoints: Optional[List[Dict[str, Any]]] = None
+    distance_meters: Optional[float] = Field(None, ge=0)
+    duration_seconds: Optional[float] = Field(None, ge=0)
+
+    @field_validator("latitude", "longitude")
+    @classmethod
+    def _dest_must_be_finite(cls, v: float) -> float:
+        if not math.isfinite(v):
+            raise ValueError("Destination coordinate must be finite.")
+        return v
 

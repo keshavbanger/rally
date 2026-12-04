@@ -28,6 +28,7 @@ import { calculateRoute, RouteOption } from '@/lib/services/routing';
 import { groupService } from '@/lib/group/groupService';
 import { useGroup } from '@/hooks/useGroup';
 import { useLocation } from '@/hooks/useLocation';
+import { useRealtime } from '@/hooks/useRealtime';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -184,6 +185,7 @@ class CardErrorBoundary extends Component<
 export default function RoutePage() {
   const router = useRouter();
   const { group } = useGroup();
+  const { lastMessage } = useRealtime();
   const isLeader = Boolean(group?.members?.find((m) => m.isCurrentUser)?.role === 'Leader');
   const { loc: deviceLoc, error: locError } = useDeviceLocation();
 
@@ -208,6 +210,70 @@ export default function RoutePage() {
   const [showAddStop, setShowAddStop] = useState(false);
   const [meetupCandidates, setMeetupCandidates] = useState<MeetupCandidateRecommendation[]>([]);
   const [selectedMeetupId, setSelectedMeetupId] = useState<string | null>(null);
+  const [confirmedMeetup, setConfirmedMeetup] = useState<{ name: string; lat: number; lng: number } | null>(null);
+
+  // Pre-fill confirmed meetup from group state so leader & members always see the assembly pin
+  useEffect(() => {
+    if (group?.meetupLat && group?.meetupLng && (group.meetupLat !== 0 || group.meetupLng !== 0)) {
+      setConfirmedMeetup({
+        name: group.meetupName || 'Meetup Point',
+        lat: group.meetupLat,
+        lng: group.meetupLng,
+      });
+    }
+  }, [group?.meetupName, group?.meetupLat, group?.meetupLng]);
+
+  // Pre-fill saved group route for non-leader members (or leader returning to planner)
+  useEffect(() => {
+    if (routeAlternatives.length === 0 && group?.route && group.route.length >= 2) {
+      setRouteAlternatives([
+        {
+          id: 'group-saved-route',
+          coordinates: group.route,
+          distance: (group.trip?.distanceKm ?? 0) * 1000,
+          duration: (group.trip?.durationMin ?? 0) * 60,
+          summary: group.destination || 'Planned Route',
+          isRecommended: true,
+        },
+      ]);
+      setSelectedRouteId('group-saved-route');
+    }
+  }, [group?.route, group?.destination, group?.trip?.distanceKm, group?.trip?.durationMin, routeAlternatives.length]);
+
+  // Non-leader members listen to route_updated WebSocket frames and render the leader's route immediately
+  useEffect(() => {
+    if (!lastMessage || lastMessage.type !== 'route_updated') return;
+    const d = lastMessage.data;
+    if (!d) return;
+
+    if (d.destination_name && d.latitude && d.longitude) {
+      setDestination({ name: d.destination_name, latitude: d.latitude, longitude: d.longitude });
+      setDestQuery(d.destination_name);
+    }
+    if (Array.isArray(d.waypoints)) {
+      setWaypoints(
+        d.waypoints
+          .filter((w) => w.lat != null && w.lng != null)
+          .map((w, idx) => ({
+            id: `ws-wp-${idx}`,
+            dest: { name: w.name || `Stop ${idx + 1}`, latitude: w.lat, longitude: w.lng },
+          }))
+      );
+    }
+    if (Array.isArray(d.polyline) && d.polyline.length >= 2) {
+      setRouteAlternatives([
+        {
+          id: 'group-live-route',
+          coordinates: d.polyline,
+          distance: d.distance_meters ?? 0,
+          duration: d.duration_seconds ?? 0,
+          summary: d.destination_name || 'Shared Rally Route',
+          isRecommended: true,
+        },
+      ]);
+      setSelectedRouteId('group-live-route');
+    }
+  }, [lastMessage]);
 
   // Pre-fill destination from group if available (R-2)
   useEffect(() => {
@@ -290,7 +356,25 @@ export default function RoutePage() {
       );
       setRouteAlternatives(res);
       const recommended = res.find((r) => r.isRecommended) || res[0];
-      if (recommended) setSelectedRouteId(recommended.id);
+      if (recommended) {
+        setSelectedRouteId(recommended.id);
+        if (isLeader && group?.id) {
+          void groupService.savePlannedRoute(group.id, {
+            destinationName: destination.name,
+            latitude: destination.latitude,
+            longitude: destination.longitude,
+            coordinates: recommended.coordinates,
+            distance: recommended.distance,
+            duration: recommended.duration,
+            waypoints: waypoints.map((w, i) => ({
+              name: w.dest.name,
+              lat: w.dest.latitude,
+              lng: w.dest.longitude,
+              order: i + 1,
+            })),
+          });
+        }
+      }
     } catch (err: any) {
       setRouteError(err.message || "Couldn't calculate a route. Please try again.");
     } finally {
@@ -425,6 +509,7 @@ export default function RoutePage() {
                   <LiveMap
                     group={group}
                     customDestination={primaryDest}
+                    customMeetup={confirmedMeetup}
                     waypoints={waypoints.map((w, i) => ({ name: w.dest.name, lat: w.dest.latitude, lng: w.dest.longitude, order: i + 1 }))}
                     meetupCandidates={meetupCandidates}
                     selectedMeetupId={selectedMeetupId}
@@ -433,7 +518,26 @@ export default function RoutePage() {
                       coordinates: r.coordinates,
                       selected: r.id === selectedRouteId,
                     }))}
-                    onRouteSelect={(id) => setSelectedRouteId(id)}
+                    onRouteSelect={(id) => {
+                      setSelectedRouteId(id);
+                      const chosen = routeAlternatives.find((r) => r.id === id);
+                      if (isLeader && group?.id && chosen && destination) {
+                        void groupService.savePlannedRoute(group.id, {
+                          destinationName: destination.name,
+                          latitude: destination.latitude,
+                          longitude: destination.longitude,
+                          coordinates: chosen.coordinates,
+                          distance: chosen.distance,
+                          duration: chosen.duration,
+                          waypoints: waypoints.map((w, i) => ({
+                            name: w.dest.name,
+                            lat: w.dest.latitude,
+                            lng: w.dest.longitude,
+                            order: i + 1,
+                          })),
+                        });
+                      }
+                    }}
                   />
                 </CardErrorBoundary>
               </div>
@@ -469,7 +573,8 @@ export default function RoutePage() {
                     <MeetupRecommender
                       groupId={group.id}
                       isLeader={isLeader}
-                      currentMeetupName={group.meetupName}
+                      currentMeetupName={confirmedMeetup?.name || group.meetupName}
+                      onMeetupConfirmed={(name, lat, lng) => setConfirmedMeetup({ name, lat, lng })}
                       onCandidatesChange={(cands, selId) => {
                         setMeetupCandidates(cands);
                         setSelectedMeetupId(selId);
@@ -716,7 +821,25 @@ export default function RoutePage() {
                         return (
                           <button
                             key={route.id}
-                            onClick={() => setSelectedRouteId(route.id)}
+                            onClick={() => {
+                              setSelectedRouteId(route.id);
+                              if (isLeader && group?.id && destination) {
+                                void groupService.savePlannedRoute(group.id, {
+                                  destinationName: destination.name,
+                                  latitude: destination.latitude,
+                                  longitude: destination.longitude,
+                                  coordinates: route.coordinates,
+                                  distance: route.distance,
+                                  duration: route.duration,
+                                  waypoints: waypoints.map((w, i) => ({
+                                    name: w.dest.name,
+                                    lat: w.dest.latitude,
+                                    lng: w.dest.longitude,
+                                    order: i + 1,
+                                  })),
+                                });
+                              }
+                            }}
                             className={`w-full text-left p-5 rounded-2xl border transition-colors relative flex flex-col gap-3 ${
                               isSelected
                                 ? 'bg-rally-blue/10 border-rally-blue'

@@ -39,6 +39,7 @@ import type { AlertItem, Group } from '@/lib/mock/types';
 import type { MeetupCandidateRecommendation } from '@/lib/api/types';
 import { STATUS_STYLE } from '@/components/dashboard/status';
 import { hasGoogleMapsKey, GOOGLE_MAPS_API_KEY } from '@/lib/services/googleMaps';
+import { calculateRoute } from '@/lib/services/routing';
 import { rallyGroupService } from '@/lib/realtime/RallyGroupService';
 import type { ConnectionStatus, ServerMessage } from '@/lib/ws/types';
 import { useLocation } from '@/hooks/useLocation';
@@ -59,6 +60,7 @@ interface LiveMapProps {
   routeAlternatives?: RouteAlt[];
   onRouteSelect?: (id: string) => void;
   customDestination?: { lat: number; lng: number; name: string };
+  customMeetup?: { name: string; lat: number; lng: number } | null;
   waypoints?: Array<{ name?: string; lat: number; lng: number; order?: number }>;
   meetupCandidates?: MeetupCandidateRecommendation[];
   selectedMeetupId?: string | null;
@@ -87,6 +89,7 @@ function MapContent({
   routeAlternatives,
   onRouteSelect,
   customDestination,
+  customMeetup,
   waypoints,
   meetupCandidates,
   selectedMeetupId,
@@ -99,6 +102,8 @@ function MapContent({
   const [showRoute, setShowRoute] = useState(true);
   const [activePopup, setActivePopup] = useState<string | null>(null);
   const polylinesRef = useRef<google.maps.Polyline[]>([]);
+  const [fallbackConvoyRoute, setFallbackConvoyRoute] = useState<{ lat: number; lng: number }[]>([]);
+  const [leg1MeetupRoute, setLeg1MeetupRoute] = useState<{ lat: number; lng: number }[]>([]);
 
   // ── Real-time member locations & socket connection ────────────────────────
   const [livePositions, setLivePositions] = useState<
@@ -225,8 +230,8 @@ function MapContent({
     };
   }, []);
 
-  // Consolidate route alternatives from explicit alternatives, direct route prop, or group route
-  const effectiveRouteAlts = useMemo<RouteAlt[]>(() => {
+  // Consolidate explicit/group routes, then fallback to calculated road route
+  const baseRouteAlts = useMemo<RouteAlt[]>(() => {
     if (routeAlternatives && routeAlternatives.length > 0) {
       return routeAlternatives;
     }
@@ -245,8 +250,16 @@ function MapContent({
     return [];
   }, [routeAlternatives, route, group?.route]);
 
-  const hasRoute = effectiveRouteAlts.length > 0;
-  const isRouteNull = route === null;
+  const effectiveRouteAlts = useMemo<RouteAlt[]>(() => {
+    if (baseRouteAlts.length > 0) return baseRouteAlts;
+    if (fallbackConvoyRoute.length > 0) {
+      return [{ id: 'fallback-road-route', coordinates: fallbackConvoyRoute, selected: true }];
+    }
+    return [];
+  }, [baseRouteAlts, fallbackConvoyRoute]);
+
+  const hasRoute = effectiveRouteAlts.length > 0 || leg1MeetupRoute.length > 0;
+  const isRouteNull = route === null && !hasRoute;
   const shouldShowNoRoutePrompt = isRouteNull || Boolean(showNoRoutePrompt && !hasRoute);
 
   const handleSetDestination = () => {
@@ -291,12 +304,65 @@ function MapContent({
   const destLat = customDestination ? customDestination.lat : (group?.destinationLat ?? 0);
   const destLng = customDestination ? customDestination.lng : (group?.destinationLng ?? 0);
   const destName = customDestination ? customDestination.name : (group?.destination ?? 'Destination');
-  const hasDestination = destLat !== 0 || destLng !== 0;
+  const hasDestination = (destLat !== 0 || destLng !== 0) && Number.isFinite(destLat) && Number.isFinite(destLng);
 
-  const meetupLat = group?.meetupLat ?? 0;
-  const meetupLng = group?.meetupLng ?? 0;
-  const meetupName = group?.meetupName || 'Meetup Point';
-  const hasMeetup = meetupLat !== 0 && meetupLng !== 0;
+  const meetupLat = customMeetup?.lat || group?.meetupLat || 0;
+  const meetupLng = customMeetup?.lng || group?.meetupLng || 0;
+  const meetupName = customMeetup?.name || group?.meetupName || 'Meetup Point';
+  const hasMeetup = Number.isFinite(meetupLat) && Number.isFinite(meetupLng) && meetupLat !== 0 && meetupLng !== 0;
+
+  // Automatic fallback road routing (for members without saved polyline + Two-Stage Leg 1 GPS -> Meetup)
+  useEffect(() => {
+    const me = effectiveMembers.find((m) => m.isCurrentUser);
+    const gpsOrigin = deviceLoc
+      ? { lat: deviceLoc.lat, lng: deviceLoc.lng }
+      : (me && me.lat !== 0 && me.lng !== 0
+          ? { lat: me.lat, lng: me.lng }
+          : (validMembers[0] ? { lat: validMembers[0].lat, lng: validMembers[0].lng } : null));
+
+    let cancelled = false;
+
+    if (hasMeetup && gpsOrigin) {
+      calculateRoute(gpsOrigin, { lat: meetupLat, lng: meetupLng })
+        .then((opts) => {
+          if (!cancelled && opts.length > 0) {
+            const best = opts.find((o) => o.isRecommended) || opts[0];
+            setLeg1MeetupRoute(best.coordinates);
+          }
+        })
+        .catch(() => {});
+    } else {
+      setLeg1MeetupRoute([]);
+    }
+
+    if (baseRouteAlts.length === 0 && hasDestination) {
+      const convoyOrigin = hasMeetup ? { lat: meetupLat, lng: meetupLng } : gpsOrigin;
+      if (convoyOrigin && (convoyOrigin.lat !== 0 || convoyOrigin.lng !== 0)) {
+        const effectiveWps = waypoints && waypoints.length > 0 ? waypoints : (group?.waypoints ?? []);
+        const intermediates = effectiveWps
+          .filter((w) => w.lat && w.lng && (w.lat !== 0 || w.lng !== 0))
+          .map((w) => ({ lat: w.lat, lng: w.lng }));
+        calculateRoute(
+          convoyOrigin,
+          { lat: destLat, lng: destLng },
+          intermediates.length > 0 ? intermediates : undefined
+        )
+          .then((opts) => {
+            if (!cancelled && opts.length > 0) {
+              const best = opts.find((o) => o.isRecommended) || opts[0];
+              setFallbackConvoyRoute(best.coordinates);
+            }
+          })
+          .catch(() => {});
+      }
+    } else {
+      setFallbackConvoyRoute([]);
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [baseRouteAlts.length, hasDestination, destLat, destLng, hasMeetup, meetupLat, meetupLng, deviceLoc, effectiveMembers, validMembers, waypoints, group?.waypoints]);
 
   // Centre: prefer device location, then group members, then destination
   const center: google.maps.LatLngLiteral = useMemo(() =>
@@ -325,14 +391,41 @@ function MapContent({
     polylinesRef.current.forEach((p) => p.setMap(null));
     polylinesRef.current = [];
 
-    if (!showRoute || !effectiveRouteAlts.length) return;
+    if (!showRoute || (!effectiveRouteAlts.length && !leg1MeetupRoute.length)) return;
 
+    // Two-Stage Hierarchy: Leg 1 (Your GPS -> Meetup) in bright amber dashed
+    if (hasMeetup && leg1MeetupRoute.length >= 2) {
+      const leg1Line = new google.maps.Polyline({
+        path: leg1MeetupRoute,
+        strokeColor: '#F59E0B',
+        strokeOpacity: 0,
+        strokeWeight: 4,
+        icons: [
+          {
+            icon: {
+              path: 'M 0,-1 0,1',
+              strokeOpacity: 1,
+              strokeColor: '#F59E0B',
+              scale: 3,
+            },
+            offset: '0',
+            repeat: '16px',
+          },
+        ],
+        zIndex: 4,
+        map,
+      });
+      polylinesRef.current.push(leg1Line);
+    }
+
+    // Leg 2 (Meetup / Convoy -> Final Destination) in solid cyan/blue
     effectiveRouteAlts.forEach((alt) => {
       const line = new google.maps.Polyline({
         path:         alt.coordinates,
         strokeColor:  alt.selected ? '#19BFFF' : '#6B7280',
         strokeWeight: alt.selected ? 5 : 4,
         strokeOpacity: alt.selected ? 1 : 0.6,
+        zIndex: alt.selected ? 3 : 2,
         map,
       });
       line.addListener('click', () => onRouteSelectRef.current?.(alt.id));
@@ -343,7 +436,7 @@ function MapContent({
       polylinesRef.current.forEach((p) => p.setMap(null));
       polylinesRef.current = [];
     };
-  }, [map, effectiveRouteAlts, showRoute]);
+  }, [map, effectiveRouteAlts, leg1MeetupRoute, hasMeetup, showRoute]);
 
   // ── Fit bounds whenever route geometry actually changes ───────────────────
 
@@ -360,8 +453,9 @@ function MapContent({
     effectiveRouteAlts.forEach((alt) => alt.coordinates.forEach((c) => bounds.extend(c)));
     if (deviceLoc) bounds.extend(deviceLoc);
     if (hasDestination) bounds.extend({ lat: destLat, lng: destLng });
+    if (hasMeetup) bounds.extend({ lat: meetupLat, lng: meetupLng });
     if (!bounds.isEmpty()) map.fitBounds(bounds, 60);
-  }, [map, effectiveRouteAlts, routeSignature, deviceLoc, hasDestination, destLat, destLng]);
+  }, [map, effectiveRouteAlts, routeSignature, deviceLoc, hasDestination, destLat, destLng, hasMeetup, meetupLat, meetupLng]);
 
   // ── Fit bounds on first mount if no routes ────────────────────────────────
 
@@ -413,11 +507,12 @@ function MapContent({
     const bounds = new google.maps.LatLngBounds();
     validMembers.forEach((m) => bounds.extend({ lat: m.lat, lng: m.lng }));
     if (hasDestination) bounds.extend({ lat: destLat, lng: destLng });
+    if (hasMeetup) bounds.extend({ lat: meetupLat, lng: meetupLng });
     if (deviceLoc) bounds.extend(deviceLoc);
-    routeAlternatives?.forEach((alt) => alt.coordinates.forEach((c) => bounds.extend(c)));
+    effectiveRouteAlts.forEach((alt) => alt.coordinates.forEach((c) => bounds.extend(c)));
     if (!bounds.isEmpty()) map.fitBounds(bounds, 60);
     else { map.setCenter(center); map.setZoom(15); }
-  }, [map, validMembers, hasDestination, destLat, destLng, deviceLoc, routeAlternatives, center]);
+  }, [map, validMembers, hasDestination, destLat, destLng, hasMeetup, meetupLat, meetupLng, deviceLoc, effectiveRouteAlts, center]);
 
   // Show current-user marker
   const currentMember = effectiveMembers.find((m) => m.isCurrentUser);
@@ -459,49 +554,56 @@ function MapContent({
         </div>
       )}
 
-      {/* ── Destination marker ───────────────────────────────────────────── */}
+      {/* ── Stage 2: Final Destination marker ────────────────────────────── */}
       {hasDestination && (
         <AdvancedMarker
           position={{ lat: destLat, lng: destLng }}
           onClick={() => setActivePopup('dest')}
         >
-          <div
-            style={{
-              width: 16, height: 16,
-              borderRadius: 4,
-              background: '#19BFFF',
-              transform: 'rotate(45deg)',
-              boxShadow: '0 0 14px rgba(25,191,255,0.8)',
-              border: '2px solid white',
-            }}
-          />
+          <div className="relative flex flex-col items-center cursor-pointer">
+            <div className="mb-1.5 px-2 py-0.5 rounded-md bg-black/90 border border-[#19BFFF]/60 text-[#19BFFF] text-[10px] font-bold tracking-wide whitespace-nowrap shadow-md">
+              🏁 STAGE 2: FINAL DESTINATION
+            </div>
+            <div className="w-8 h-8 rounded-lg bg-[#19BFFF] border-2 border-white flex items-center justify-center shadow-[0_0_16px_rgba(25,191,255,0.85)]">
+              <span className="text-sm">🏁</span>
+            </div>
+            <div className="mt-1 px-2 py-0.5 rounded bg-black/85 text-white text-[10px] font-semibold whitespace-nowrap border border-white/15">
+              {destName}
+            </div>
+          </div>
           {activePopup === 'dest' && (
             <InfoWindow onClose={() => setActivePopup(null)} position={{ lat: destLat, lng: destLng }}>
-              <div style={{ color: '#000', fontSize: 12, fontWeight: 600 }}>{destName}</div>
-              <div style={{ color: '#888', fontSize: 11 }}>Destination</div>
+              <div style={{ color: '#000', fontSize: 12, fontWeight: 700 }}>🏁 {destName}</div>
+              <div style={{ color: '#0284C7', fontSize: 11, fontWeight: 600 }}>Stage 2: Final Destination</div>
             </InfoWindow>
           )}
         </AdvancedMarker>
       )}
 
-      {/* ── Meetup Point Marker (visually distinct from destination) ── */}
+      {/* ── Stage 1: Meetup Point Marker (Assembly Hub) ─────────────────── */}
       {hasMeetup && (
         <AdvancedMarker
           position={{ lat: meetupLat, lng: meetupLng }}
           onClick={() => setActivePopup('meetup')}
         >
-          <div className="relative flex items-center justify-center cursor-pointer group">
-            <div className="w-8 h-8 rounded-full bg-amber-500/20 border-2 border-amber-500 flex items-center justify-center shadow-[0_0_15px_rgba(245,158,11,0.6)]">
-              <span className="text-xs">🚩</span>
+          <div className="relative flex flex-col items-center cursor-pointer group">
+            <div className="mb-1.5 px-2.5 py-1 rounded-md bg-black/95 border border-amber-500/70 text-[10px] font-extrabold whitespace-nowrap shadow-lg text-center">
+              <div className="text-amber-400 tracking-wide">📍 STAGE 1: MEETUP POINT</div>
+              <div className="text-[#F59E0B] font-bold">{meetupName}</div>
             </div>
-            <div className="absolute -bottom-6 bg-black/90 text-amber-400 text-[10px] font-bold px-2 py-0.5 rounded border border-amber-500/40 whitespace-nowrap shadow-md">
-              {meetupName}
+            <div className="relative flex items-center justify-center">
+              <span className="absolute inline-flex h-10 w-10 rounded-full bg-amber-400/40 animate-ping duration-1000" />
+              <div className="relative w-9 h-9 rounded-full bg-amber-500 border-2 border-white flex items-center justify-center shadow-[0_0_18px_rgba(245,158,11,0.85)]">
+                <span className="text-sm">🚩</span>
+              </div>
             </div>
           </div>
           {activePopup === 'meetup' && (
             <InfoWindow onClose={() => setActivePopup(null)} position={{ lat: meetupLat, lng: meetupLng }}>
-              <div style={{ color: '#000', fontSize: 12, fontWeight: 700 }}>🚩 {meetupName}</div>
-              <div style={{ color: '#D97706', fontSize: 11, fontWeight: 600 }}>Common Meetup Point</div>
+              <div style={{ color: '#000', fontSize: 12, fontWeight: 700 }}>{meetupName}</div>
+              <div style={{ color: '#D97706', fontSize: 11, fontWeight: 600, maxWidth: 220 }}>
+                🚩 Assembly Point: All members must gather and check in here before rolling out.
+              </div>
             </InfoWindow>
           )}
         </AdvancedMarker>

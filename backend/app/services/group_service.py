@@ -1,7 +1,7 @@
 import secrets
 import uuid
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
@@ -31,10 +31,14 @@ def create_group(db: Session, user_id: uuid.UUID, group_data: GroupCreate) -> Gr
     """
     get_or_create_profile(db, str(user_id))
 
-    # 1. Generate unique join code
-    join_code = generate_join_code()
-    while db.scalars(select(Group).where(Group.join_code == join_code)).first():
+    # 1. Generate unique join code (or honor valid requested join_code if available)
+    requested_code = (getattr(group_data, "join_code", None) or "").strip().upper()
+    if requested_code and not db.scalars(select(Group).where(Group.join_code == requested_code)).first():
+        join_code = requested_code
+    else:
         join_code = generate_join_code()
+        while db.scalars(select(Group).where(Group.join_code == join_code)).first():
+            join_code = generate_join_code()
 
     # 2. Build destination point if lat/lng provided (initial destination optional)
     destination = None
@@ -289,6 +293,75 @@ def set_official_destination(db: Session, group_id: uuid.UUID, user_id: uuid.UUI
 
     group.destination_name = name
     group.destination = f"POINT({longitude} {latitude})"
+    db.commit()
+    db.refresh(group)
+    return group
+
+
+def save_group_route(
+    db: Session,
+    group_id: uuid.UUID,
+    user_id: uuid.UUID,
+    destination_name: str,
+    latitude: float,
+    longitude: float,
+    polyline: List[Dict[str, float]],
+    waypoints: Optional[List[Dict[str, Any]]] = None,
+    distance_meters: Optional[float] = None,
+    duration_seconds: Optional[float] = None,
+) -> Group:
+    """Persist planned destination, polyline geometry, and waypoints onto the group
+    (plus any active/created trip) so all members receive synchronized route state."""
+    group = db.scalars(select(Group).where(Group.id == group_id)).first()
+    if not group:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Group not found.")
+    if group.session_status in (SessionStatus.COMPLETED, SessionStatus.ARCHIVED):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot modify route for a completed or archived session.")
+    if group.leader_id != user_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only the group leader can save the group route.")
+    if not (-90 <= latitude <= 90) or not (-180 <= longitude <= 180):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid latitude or longitude values.")
+
+    normalized_poly = [
+        {"lat": float(pt["lat"]), "lng": float(pt["lng"])}
+        for pt in (polyline or [])
+        if pt.get("lat") is not None and pt.get("lng") is not None
+    ]
+    route_payload: Dict[str, Any] = {
+        "destination_name": destination_name,
+        "latitude": float(latitude),
+        "longitude": float(longitude),
+        "polyline": normalized_poly,
+        "waypoints": waypoints or [],
+        "distance_meters": float(distance_meters) if distance_meters is not None else None,
+        "duration_seconds": float(duration_seconds) if duration_seconds is not None else None,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    group.destination_name = destination_name
+    group.destination = f"POINT({longitude} {latitude})"
+    group.route_data = route_payload
+
+    # Keep active/created trip destination and route metadata in sync when present
+    try:
+        from app.models.enums import TripStatus
+        from app.models.trip import Trip
+
+        active_trip = db.scalars(
+            select(Trip)
+            .where(Trip.group_id == group_id, Trip.status.in_([TripStatus.ACTIVE, TripStatus.CREATED]))
+            .order_by(Trip.created_at.desc())
+        ).first()
+        if active_trip:
+            active_trip.destination_name = destination_name
+            active_trip.destination = f"POINT({longitude} {latitude})"
+            if distance_meters is not None:
+                active_trip.distance = round(float(distance_meters) / 1000.0, 2)
+            if duration_seconds is not None:
+                active_trip.duration = max(1, round(float(duration_seconds) / 60.0))
+    except Exception:
+        pass
+
     db.commit()
     db.refresh(group)
     return group

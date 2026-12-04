@@ -24,6 +24,8 @@ export function createGroup(input: {
   meetup_name?: string;
   meetup_latitude?: number;
   meetup_longitude?: number;
+  join_code?: string;
+  max_members?: number;
 }): Promise<ApiGroup> {
   return api.post<ApiGroup>('/groups', input);
 }
@@ -57,6 +59,21 @@ export function setMeetupLocation(
   input: { meetup_name: string; latitude: number; longitude: number }
 ): Promise<ApiGroup> {
   return api.post<ApiGroup>(`/groups/${groupId}/meetup`, input);
+}
+
+export function saveGroupRoute(
+  groupId: string,
+  input: {
+    destination_name: string;
+    latitude: number;
+    longitude: number;
+    polyline: Array<{ lat: number; lng: number }>;
+    waypoints?: Array<{ name?: string; lat: number; lng: number; order?: number }>;
+    distance_meters?: number;
+    duration_seconds?: number;
+  }
+): Promise<ApiGroup> {
+  return api.post<ApiGroup>(`/groups/${groupId}/route`, input);
 }
 
 export function updateReadiness(

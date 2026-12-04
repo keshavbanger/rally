@@ -410,4 +410,30 @@ def build_readiness_updated(
             "all_ready": all_ready,
             "updated_at": datetime.now(timezone.utc).isoformat(),
         },
+    }
+
+
+def build_route_updated(
+    group_id: Any,
+    destination_name: str,
+    latitude: float,
+    longitude: float,
+    polyline: List[Dict[str, float]],
+    waypoints: Optional[List[Dict[str, Any]]] = None,
+    distance_meters: Optional[float] = None,
+    duration_seconds: Optional[float] = None,
+) -> Dict[str, Any]:
+    return {
+        "type": "route_updated",
+        "data": {
+            "group_id": str(group_id),
+            "destination_name": destination_name,
+            "latitude": float(latitude),
+            "longitude": float(longitude),
+            "polyline": polyline,
+            "waypoints": waypoints or [],
+            "distance_meters": distance_meters,
+            "duration_seconds": duration_seconds,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        },
     }

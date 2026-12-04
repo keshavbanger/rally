@@ -18,6 +18,7 @@ from app.schemas.group import (
     GroupResponse,
     GroupMemberResponse,
     GroupListItem,
+    GroupRouteSaveRequest,
     SetMeetupRequest,
     TransferLeadershipRequest,
     UpdateReadinessRequest,
@@ -202,6 +203,67 @@ def update_destination_endpoint(
     db.commit()
     db.refresh(group)
     return group
+
+
+@router.post("/{group_id}/route", response_model=GroupResponse)
+async def save_group_route_endpoint(
+    group_id: uuid.UUID,
+    request: GroupRouteSaveRequest,
+    leader: GroupMember = Depends(require_group_leader),
+    db: Session = Depends(get_db),
+):
+    """Leader saves the planned route polyline & waypoints and broadcasts `route_updated`
+    to all connected group and active trip members."""
+    polyline_dicts = [{"lat": pt.lat, "lng": pt.lng} for pt in request.polyline]
+    updated = await run_in_threadpool(
+        group_service.save_group_route,
+        db,
+        group_id,
+        leader.user_id,
+        request.destination_name,
+        request.latitude,
+        request.longitude,
+        polyline_dicts,
+        request.waypoints,
+        request.distance_meters,
+        request.duration_seconds,
+    )
+
+    try:
+        from app.core.redis import get_redis
+        from app.models.enums import TripStatus
+        from app.models.trip import Trip
+        from app.websocket.manager import publish_event
+        from app.websocket.schemas import build_route_updated
+
+        try:
+            redis = get_redis()
+        except RuntimeError:
+            redis = None
+
+        event = build_route_updated(
+            group_id=group_id,
+            destination_name=request.destination_name,
+            latitude=request.latitude,
+            longitude=request.longitude,
+            polyline=polyline_dicts,
+            waypoints=request.waypoints,
+            distance_meters=request.distance_meters,
+            duration_seconds=request.duration_seconds,
+        )
+        await publish_event(redis, f"group:{group_id}", event)
+        active_trips = db.scalars(
+            select(Trip).where(
+                Trip.group_id == group_id,
+                Trip.status.in_([TripStatus.ACTIVE, TripStatus.CREATED]),
+            )
+        ).all()
+        for t in active_trips:
+            await publish_event(redis, str(t.id), event)
+    except Exception:
+        pass
+
+    return updated
 
 
 @router.patch("/{group_id}/meetup-location", response_model=GroupResponse)

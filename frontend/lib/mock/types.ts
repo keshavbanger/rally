@@ -87,12 +87,13 @@ export interface Group {
 
 export interface CreateGroupInput {
   name: string;
-  destination: string;
+  destination?: string;
   maxMembers: number;
   journeyMode?: 'MEETUP_FIRST' | 'DIRECT_DESTINATION';
   meetupName?: string;
   meetupLat?: number;
   meetupLng?: number;
+  joinCode?: string;
 }
 
 export interface TripEvent {

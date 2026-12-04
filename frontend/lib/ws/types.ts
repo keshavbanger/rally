@@ -179,6 +179,21 @@ export interface ServerRouteSelectedMessage {
   data?: any;
 }
 
+export interface ServerRouteUpdatedMessage {
+  type: 'route_updated';
+  data: {
+    group_id: string;
+    destination_name: string;
+    latitude: number;
+    longitude: number;
+    polyline: Array<{ lat: number; lng: number }>;
+    waypoints?: Array<{ name?: string; lat: number; lng: number; order?: number }>;
+    distance_meters?: number | null;
+    duration_seconds?: number | null;
+    updated_at?: string;
+  };
+}
+
 export interface ServerDestinationUpdatedMessage {
   type: 'destination_updated';
   data: {
@@ -237,6 +252,7 @@ export type ServerMessage =
   | ServerRouteProgressMessage
   | ServerRouteDeviationMessage
   | ServerRouteSelectedMessage
+  | ServerRouteUpdatedMessage
   | ServerDestinationUpdatedMessage
   | ServerMeetupUpdatedMessage
   | ServerReadinessUpdatedMessage

@@ -116,17 +116,21 @@ class RallyGroupService implements GroupService {
   async createGroup(input: CreateGroupInput): Promise<Group> {
     const lat = (input as any).destinationLat;
     const lng = (input as any).destinationLng;
+    const cleanDest = input.destination?.trim() || undefined;
+    const cleanMeetup = input.meetupName?.trim() || undefined;
     const apiGroup = await groupsApi.createGroup({
       name: input.name,
-      destination_name: input.destination,
+      destination_name: cleanDest,
       latitude: typeof lat === 'number' && Number.isFinite(lat) ? lat : undefined,
       longitude: typeof lng === 'number' && Number.isFinite(lng) ? lng : undefined,
-      journey_mode: input.journeyMode,
-      meetup_name: input.meetupName,
+      journey_mode: input.journeyMode ?? (cleanMeetup ? 'MEETUP_FIRST' : 'DIRECT_DESTINATION'),
+      meetup_name: cleanMeetup,
       meetup_latitude: input.meetupLat,
       meetup_longitude: input.meetupLng,
+      join_code: input.joinCode,
+      max_members: input.maxMembers,
     });
-    let trip = await tripsApi.createTrip(apiGroup.id, { destination_name: input.destination });
+    let trip = await tripsApi.createTrip(apiGroup.id, { destination_name: cleanDest });
     try {
       trip = await tripsApi.startTrip(trip.id);
     } catch (startErr) {
@@ -412,6 +416,72 @@ class RallyGroupService implements GroupService {
       } else {
         console.warn('Route planning must be completed before trip activation; trip is currently', this.apiTrip.status);
       }
+    }
+
+    if (this.apiGroup && route.length >= 2) {
+      await groupsApi.saveGroupRoute(this.apiGroup.id, {
+        destination_name: destination,
+        latitude: destLat,
+        longitude: destLng,
+        polyline: route.map((p) => ({ lat: p.lat, lng: p.lng })),
+        waypoints,
+        distance_meters: distanceMeters,
+        duration_seconds: durationSeconds,
+      }).then((updated) => {
+        this.apiGroup = updated;
+      }).catch((err) => {
+        console.warn('Failed to persist group route_data:', err);
+      });
+    }
+  }
+
+  async savePlannedRoute(
+    groupId: string,
+    selectedRoute: {
+      destinationName: string;
+      latitude: number;
+      longitude: number;
+      coordinates: { lat: number; lng: number }[];
+      distance?: number;
+      duration?: number;
+      waypoints?: Array<{ name?: string; lat: number; lng: number; order?: number }>;
+    }
+  ): Promise<void> {
+    if (!groupId || !selectedRoute.coordinates?.length) return;
+    const polyline = selectedRoute.coordinates.map((p) => ({ lat: p.lat, lng: p.lng }));
+    if (this.group) {
+      this.group = {
+        ...this.group,
+        destination: selectedRoute.destinationName,
+        destinationLat: selectedRoute.latitude,
+        destinationLng: selectedRoute.longitude,
+        route: polyline,
+        waypoints: selectedRoute.waypoints ?? this.group.waypoints ?? [],
+        trip: {
+          ...this.group.trip,
+          distanceKm: selectedRoute.distance != null
+            ? Math.round((selectedRoute.distance / 1000) * 10) / 10
+            : this.group.trip.distanceKm,
+          durationMin: selectedRoute.duration != null
+            ? Math.round(selectedRoute.duration / 60)
+            : this.group.trip.durationMin,
+        },
+      };
+      this.emit();
+    }
+    try {
+      const updated = await groupsApi.saveGroupRoute(groupId, {
+        destination_name: selectedRoute.destinationName,
+        latitude: selectedRoute.latitude,
+        longitude: selectedRoute.longitude,
+        polyline,
+        waypoints: selectedRoute.waypoints,
+        distance_meters: selectedRoute.distance,
+        duration_seconds: selectedRoute.duration,
+      });
+      this.apiGroup = updated;
+    } catch (err) {
+      console.warn('Failed to save planned route to group:', err);
     }
   }
 
@@ -731,7 +801,13 @@ class RallyGroupService implements GroupService {
         },
       ],
       alerts: [],
-      route: [],
+      route: Array.isArray(apiGroup.route_data?.polyline) ? apiGroup.route_data!.polyline : [],
+      waypoints: Array.isArray(apiGroup.route_data?.waypoints) ? apiGroup.route_data!.waypoints : [],
+      journeyMode: (apiGroup.journey_mode as any) ?? 'DIRECT_DESTINATION',
+      sessionStatus: (apiGroup.session_status as any) ?? 'CREATED',
+      meetupName: apiGroup.meetup_name ?? null,
+      meetupLat: apiGroup.meetup_latitude ?? null,
+      meetupLng: apiGroup.meetup_longitude ?? null,
       trip: {
         distanceKm: 0,
         durationMin: 0,
@@ -844,7 +920,13 @@ class RallyGroupService implements GroupService {
         lastSeen: 'Just now',
       })),
       alerts: [],
-      route: [],
+      route: Array.isArray(fullGroup.route_data?.polyline) ? fullGroup.route_data!.polyline : [],
+      waypoints: Array.isArray(fullGroup.route_data?.waypoints) ? fullGroup.route_data!.waypoints : [],
+      journeyMode: (fullGroup.journey_mode as any) ?? 'DIRECT_DESTINATION',
+      sessionStatus: (fullGroup.session_status as any) ?? 'CREATED',
+      meetupName: fullGroup.meetup_name ?? null,
+      meetupLat: fullGroup.meetup_latitude ?? null,
+      meetupLng: fullGroup.meetup_longitude ?? null,
       trip: {
         distanceKm: 0,
         durationMin: 0,
@@ -1090,6 +1172,46 @@ class RallyGroupService implements GroupService {
         void this.loadRouteGeometry();
         void this.refresh(true);
         break;
+      case 'route_updated': {
+        const d = (message as any).data;
+        if (d) {
+          if (this.apiGroup) {
+            this.apiGroup = {
+              ...this.apiGroup,
+              destination_name: d.destination_name ?? this.apiGroup.destination_name,
+              destination_latitude: d.latitude ?? this.apiGroup.destination_latitude,
+              destination_longitude: d.longitude ?? this.apiGroup.destination_longitude,
+              route_data: {
+                destination_name: d.destination_name ?? this.apiGroup.destination_name ?? 'Destination',
+                latitude: Number(d.latitude ?? this.apiGroup.destination_latitude ?? 0),
+                longitude: Number(d.longitude ?? this.apiGroup.destination_longitude ?? 0),
+                polyline: Array.isArray(d.polyline) ? d.polyline : [],
+                waypoints: Array.isArray(d.waypoints) ? d.waypoints : [],
+                distance_meters: d.distance_meters ?? null,
+                duration_seconds: d.duration_seconds ?? null,
+                updated_at: d.updated_at,
+              },
+            };
+          }
+          if (this.group) {
+            this.group = {
+              ...this.group,
+              destination: d.destination_name ?? this.group.destination,
+              destinationLat: typeof d.latitude === 'number' ? d.latitude : this.group.destinationLat,
+              destinationLng: typeof d.longitude === 'number' ? d.longitude : this.group.destinationLng,
+              route: Array.isArray(d.polyline) ? d.polyline.map((p: any) => ({ lat: Number(p.lat), lng: Number(p.lng) })) : this.group.route,
+              waypoints: Array.isArray(d.waypoints) ? d.waypoints : this.group.waypoints,
+              trip: {
+                ...this.group.trip,
+                distanceKm: d.distance_meters != null ? Math.round((d.distance_meters / 1000) * 10) / 10 : this.group.trip.distanceKm,
+                durationMin: d.duration_seconds != null ? Math.round(d.duration_seconds / 60) : this.group.trip.durationMin,
+              },
+            };
+            this.emit();
+          }
+        }
+        break;
+      }
       case 'destination_updated':
         if (this.group && message.data.destination_name) {
           this.group.destination = message.data.destination_name;
@@ -1143,8 +1265,12 @@ class RallyGroupService implements GroupService {
       this.isRefreshing = true;
       this.lastRefreshTime = now;
       try {
-        const members = await groupsApi.getGroupMembers(this.apiGroup.id).catch(() => [] as ApiGroupMember[]);
-        if (members.length > 0) {
+        const [freshGroup, members] = await Promise.all([
+          groupsApi.getGroup(this.apiGroup.id).catch(() => null),
+          groupsApi.getGroupMembers(this.apiGroup.id).catch(() => [] as ApiGroupMember[]),
+        ]);
+        if (freshGroup) this.apiGroup = freshGroup;
+        if (members.length > 0 || freshGroup) {
           this.rebuildGroup(members);
         }
       } finally {
@@ -1172,7 +1298,8 @@ class RallyGroupService implements GroupService {
     this.isRefreshing = true;
     this.lastRefreshTime = now;
     try {
-      const [dashboard, members, alerts, activeSosList, liveSnapshot] = await Promise.all([
+      const [freshGroup, dashboard, members, alerts, activeSosList, liveSnapshot] = await Promise.all([
+        groupsApi.getGroup(this.apiGroup.id).catch(() => null),
         analyticsApi.getDashboard(this.apiTrip.id).catch((err) => {
           console.warn('Dashboard fetch deferred:', err);
           return null;
@@ -1182,6 +1309,9 @@ class RallyGroupService implements GroupService {
         sosApi.listActiveTripSOS(this.apiTrip.id).catch(() => [] as ApiSOSEvent[]),
         locationsApi.getLiveTripLocations(this.apiTrip.id).catch(() => null),
       ]);
+      if (freshGroup) {
+        this.apiGroup = freshGroup;
+      }
       if (dashboard) {
         this.lastDashboard = dashboard;
         this.apiTrip = { ...this.apiTrip, status: dashboard.trip.status };
@@ -1379,8 +1509,12 @@ class RallyGroupService implements GroupService {
       alerts,
       activeSOS: this.activeSOS,
       groupHealth: dashboard?.group_health ?? null,
-      route: this.group?.route ?? [],
-      waypoints: this.group?.waypoints ?? [],
+      route: (this.group?.route && this.group.route.length > 0)
+        ? this.group.route
+        : (Array.isArray(this.apiGroup?.route_data?.polyline) ? this.apiGroup!.route_data!.polyline : []),
+      waypoints: (this.group?.waypoints && this.group.waypoints.length > 0)
+        ? this.group.waypoints
+        : (Array.isArray(this.apiGroup?.route_data?.waypoints) ? this.apiGroup!.route_data!.waypoints : []),
       trip: {
         distanceKm: dashboard?.route?.distance_meters != null
           ? dashboard.route.distance_meters / 1000

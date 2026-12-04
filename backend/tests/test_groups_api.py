@@ -175,3 +175,67 @@ def test_group_response_destination_coordinates_serialization():
     assert resp.destination_longitude == 77.1578
     assert resp.latitude == 32.3166
     assert resp.longitude == 77.1578
+
+
+def test_save_group_route_persists_and_broadcasts(fake_profile_override):
+    """Leader saves planned group route polyline via POST /groups/{group_id}/route and broadcasts route_updated."""
+    from unittest.mock import AsyncMock
+    from app.dependencies.group import require_group_leader
+
+    token = make_token(sub=DEFAULT_TEST_USER_ID)
+    group_id = uuid.uuid4()
+    leader_id = uuid.UUID(DEFAULT_TEST_USER_ID)
+
+    mock_leader = MagicMock(user_id=leader_id, role=MemberRole.LEADER, status=MemberStatus.ACTIVE)
+    app.dependency_overrides[require_group_leader] = lambda: mock_leader
+
+    saved_group = MagicMock()
+    saved_group.id = group_id
+    saved_group.name = "Sunday Morning Convoy"
+    saved_group.join_code = "CONVOY"
+    saved_group.leader_id = leader_id
+    saved_group.destination_name = "Lonavala"
+    saved_group.destination = "POINT(73.4072 18.7557)"
+    saved_group.status = GroupStatus.ACTIVE
+    saved_group.created_at = "2026-12-05T00:00:00Z"
+    saved_group.updated_at = "2026-12-05T00:00:00Z"
+    saved_group.route_data = {
+        "destination_name": "Lonavala",
+        "latitude": 18.7557,
+        "longitude": 73.4072,
+        "polyline": [{"lat": 19.076, "lng": 72.8777}, {"lat": 18.7557, "lng": 73.4072}],
+        "waypoints": [],
+    }
+
+    try:
+        with (
+            patch("app.api.groups.group_service.save_group_route", return_value=saved_group) as mock_save,
+            patch("app.websocket.manager.publish_event", new=AsyncMock()) as mock_pub,
+        ):
+            res = client.post(
+                f"{GROUPS_URL}/{group_id}/route",
+                headers={"Authorization": f"Bearer {token}"},
+                json={
+                    "destination_name": "Lonavala",
+                    "latitude": 18.7557,
+                    "longitude": 73.4072,
+                    "polyline": [
+                        {"lat": 19.076, "lng": 72.8777},
+                        {"lat": 18.7557, "lng": 73.4072},
+                    ],
+                    "waypoints": [],
+                    "distance_meters": 83000,
+                    "duration_seconds": 5400,
+                },
+            )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["destination_name"] == "Lonavala"
+        assert len(body["route_data"]["polyline"]) == 2
+        mock_save.assert_called_once()
+        mock_pub.assert_awaited()
+        published_payload = mock_pub.await_args_list[0].args[2]
+        assert published_payload["type"] == "route_updated"
+        assert published_payload["data"]["destination_name"] == "Lonavala"
+    finally:
+        app.dependency_overrides.pop(require_group_leader, None)

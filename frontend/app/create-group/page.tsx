@@ -1,13 +1,26 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { Minus, Plus, Copy, Check, ArrowRight, Users } from 'lucide-react';
+import {
+  Copy,
+  Check,
+  ArrowRight,
+  Users,
+  Calendar,
+  Clock,
+  MapPin,
+  Search,
+  RefreshCw,
+  X,
+  Loader2,
+  Flag,
+} from 'lucide-react';
 import { buildPreviewGroup } from '@/lib/mock/groupService';
 import { rallyGroupService } from '@/lib/realtime/RallyGroupService';
 import dynamic from 'next/dynamic';
-import { searchDestination } from '@/lib/services/geocoding';
+import { searchDestination, type Destination } from '@/lib/services/geocoding';
 import RequireAuth from '@/components/dashboard/RequireAuth';
 
 const LiveMap = dynamic(() => import('@/components/map/LiveMap'), {
@@ -19,137 +32,184 @@ const LiveMap = dynamic(() => import('@/components/map/LiveMap'), {
   ),
 });
 
-const DESTINATIONS = ['Solang Valley', 'Rohtang Pass', 'Kasol', 'Manali', 'Leh Ladakh', 'Spiti Valley'];
+const NAME_SUGGESTIONS = [
+  'Sunday Morning Convoy',
+  'Western Ghats Monsoon Ride',
+  'Coastal Highway Cruise',
+  'Breakfast Highway Run',
+];
 
-const POPULAR_DEST_COORDS: Record<string, { lat: number; lng: number }> = {
-  'Solang Valley': { lat: 32.3166, lng: 77.1578 },
-  'Rohtang Pass': { lat: 32.3716, lng: 77.2466 },
-  'Kasol': { lat: 32.0100, lng: 77.3150 },
-  'Manali': { lat: 32.2432, lng: 77.1892 },
-  'Leh Ladakh': { lat: 34.1526, lng: 77.5771 },
-  'Spiti Valley': { lat: 32.2461, lng: 78.0349 },
-};
+const CONVOY_CATEGORIES = [
+  { id: 'motorcycle', label: 'Motorcycle Convoy', emoji: '🏍️' },
+  { id: 'road_trip', label: 'Road Trip', emoji: '🚗' },
+  { id: 'cycling', label: 'Cycling Group', emoji: '🚴' },
+  { id: 'offroad', label: '4x4 Off-Road', emoji: '🚙' },
+] as const;
+
+function generateSixCharCode(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = '';
+  for (let i = 0; i < 6; i++) {
+    out += alphabet[Math.floor(Math.random() * alphabet.length)];
+  }
+  return out;
+}
+
+function getDefaultDateString(): string {
+  const d = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function formatScheduleLabel(dateStr: string, timeStr: string): string {
+  if (!dateStr || !timeStr) return 'Flexible schedule';
+  try {
+    const dt = new Date(`${dateStr}T${timeStr}`);
+    if (Number.isNaN(dt.getTime())) return `${dateStr} ${timeStr}`;
+    const tomorrowStr = getDefaultDateString();
+    const formattedTime = dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    if (dateStr === tomorrowStr) {
+      return `Tomorrow at ${formattedTime}`;
+    }
+    const formattedDate = dt.toLocaleDateString([], { month: 'short', day: 'numeric' });
+    return `${formattedDate} at ${formattedTime}`;
+  } catch {
+    return `${dateStr} ${timeStr}`;
+  }
+}
 
 export default function CreateGroupPage() {
   const router = useRouter();
   const [name, setName] = useState('');
-  const [destination, setDestination] = useState('');
-  const [journeyMode, setJourneyMode] = useState<'DIRECT_DESTINATION' | 'MEETUP_FIRST'>('DIRECT_DESTINATION');
-  const [meetupName, setMeetupName] = useState('');
-  const [showSuggestions, setShowSuggestions] = useState(false);
-  const [maxMembers, setMaxMembers] = useState(5);
+  const [category, setCategory] = useState<(typeof CONVOY_CATEGORIES)[number]['id']>('motorcycle');
+  const [departureDate, setDepartureDate] = useState<string>(() => getDefaultDateString());
+  const [departureTime, setDepartureTime] = useState<string>('06:30');
+
+  // Optional Stage 1: Initial Assembly Hub / Meetup Point
+  const [meetupQuery, setMeetupQuery] = useState('');
+  const [selectedMeetup, setSelectedMeetup] = useState<Destination | null>(null);
+  const [meetupResults, setMeetupResults] = useState<Destination[]>([]);
+  const [searchingMeetup, setSearchingMeetup] = useState(false);
+
+  const [maxMembers, setMaxMembers] = useState(8);
+  const [joinCodePreview, setJoinCodePreview] = useState<string>('RALLY6');
+  const [copied, setCopied] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [joinCode, setJoinCode] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
 
-  const filteredDestinations = DESTINATIONS.filter((d) =>
-    d.toLowerCase().includes(destination.toLowerCase())
+  useEffect(() => {
+    setJoinCodePreview(generateSixCharCode());
+  }, []);
+
+  useEffect(() => {
+    const trimmed = meetupQuery.trim();
+    if (!trimmed || (selectedMeetup && trimmed === selectedMeetup.name)) {
+      setMeetupResults([]);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      setSearchingMeetup(true);
+      try {
+        const res = await searchDestination(trimmed);
+        setMeetupResults(res);
+      } catch {
+        setMeetupResults([]);
+      } finally {
+        setSearchingMeetup(false);
+      }
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [meetupQuery, selectedMeetup]);
+
+  const scheduleSummary = useMemo(
+    () => formatScheduleLabel(departureDate, departureTime),
+    [departureDate, departureTime]
   );
+
+  const handleCopyPreview = () => {
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      navigator.clipboard.writeText(joinCodePreview);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !destination.trim() || submitting) return;
+    if (!name.trim() || submitting) return;
 
     setSubmitting(true);
     setSubmitError(null);
 
-    let lat: number | undefined;
-    let lng: number | undefined;
-    try {
-      const places = await searchDestination(destination.trim());
-      if (places.length > 0) {
-        lat = places[0].latitude;
-        lng = places[0].longitude;
-      }
-    } catch {
-      // optional
-    }
+    let meetupName: string | undefined;
+    let meetupLat: number | undefined;
+    let meetupLng: number | undefined;
 
-    if (lat === undefined || lng === undefined) {
-      const fallback = POPULAR_DEST_COORDS[destination.trim()];
-      if (fallback) {
-        lat = fallback.lat;
-        lng = fallback.lng;
-      }
-    }
-
-    let mLat: number | undefined;
-    let mLng: number | undefined;
-    if (journeyMode === 'MEETUP_FIRST' && meetupName.trim()) {
+    if (selectedMeetup) {
+      meetupName = selectedMeetup.name;
+      meetupLat = selectedMeetup.latitude;
+      meetupLng = selectedMeetup.longitude;
+    } else if (meetupQuery.trim()) {
+      meetupName = meetupQuery.trim();
       try {
-        const mPlaces = await searchDestination(meetupName.trim());
-        if (mPlaces.length > 0) {
-          mLat = mPlaces[0].latitude;
-          mLng = mPlaces[0].longitude;
+        const matches = await searchDestination(meetupQuery.trim());
+        if (matches.length > 0) {
+          meetupLat = matches[0].latitude;
+          meetupLng = matches[0].longitude;
         }
       } catch {
-        // optional
+        // Optional — leader can set exact pin in Route Planner
       }
     }
 
     try {
-      const group = await rallyGroupService.createGroup({
+      await rallyGroupService.createGroup({
         name: name.trim(),
-        destination: destination.trim(),
         maxMembers,
-        destinationLat: lat,
-        destinationLng: lng,
-        journeyMode,
-        meetupName: journeyMode === 'MEETUP_FIRST' ? meetupName.trim() : undefined,
-        meetupLat: mLat,
-        meetupLng: mLng,
-      } as any);
+        journeyMode: 'MEETUP_FIRST',
+        meetupName,
+        meetupLat,
+        meetupLng,
+        joinCode: joinCodePreview,
+      });
 
-      setJoinCode(group.joinCode);
+      router.push('/dashboard/route');
     } catch (err: any) {
-      console.error('Failed to create group:', err);
-      setSubmitError(err.message || 'Failed to create group. Please check your connection and try again.');
+      console.error('Failed to create rally:', err);
+      setSubmitError(err?.message || 'Failed to create rally. Please check your connection and try again.');
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleCopy = () => {
-    if (!joinCode) return;
-    navigator.clipboard.writeText(joinCode);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  };
-
-  const handleInvite = async () => {
-    if (!joinCode) return;
-    if (typeof navigator !== 'undefined' && 'share' in navigator) {
-      try {
-        await navigator.share({ title: 'Join my Rally', text: `Join my group on RALLY with code ${joinCode}` });
-        return;
-      } catch {
-        // user cancelled or share unsupported — fall through to copy
-      }
-    }
-    handleCopy();
-  };
-
-  const previewGroup = buildPreviewGroup({ name, destination, maxMembers });
+  const previewGroup = buildPreviewGroup({
+    name,
+    maxMembers,
+    journeyMode: 'MEETUP_FIRST',
+    meetupName: selectedMeetup?.name || (meetupQuery.trim() || undefined),
+    meetupLat: selectedMeetup?.latitude,
+    meetupLng: selectedMeetup?.longitude,
+    joinCode: joinCodePreview,
+  });
 
   return (
     <RequireAuth>
       <div className="min-h-screen bg-background flex flex-col lg:flex-row">
-      <div className="w-full lg:w-[440px] shrink-0 border-r border-border flex flex-col justify-between px-6 sm:px-10 py-10 min-h-screen">
-        <div>
-          <Link href="/" className="inline-flex items-center mb-8">
-            <img
-              src="/assets/new-rally-logo-transparent.png"
-              alt="RALLY"
-              className="h-7.5 w-auto object-contain opacity-90 hover:opacity-100 transition-opacity"
-            />
-          </Link>
+        <div className="w-full lg:w-[490px] shrink-0 border-r border-border flex flex-col justify-between px-6 sm:px-9 py-8 min-h-screen overflow-y-auto">
+          <div>
+            <Link href="/" className="inline-flex items-center mb-6">
+              <img
+                src="/assets/new-rally-logo-transparent.png"
+                alt="RALLY"
+                className="h-7.5 w-auto object-contain opacity-90 hover:opacity-100 transition-opacity"
+              />
+            </Link>
 
-        {!joinCode ? (
-          <>
-            <h1 className="text-2xl font-semibold text-foreground mb-2">Create your Rally</h1>
-            <p className="text-sm text-muted-foreground mb-8">
-              Bring everyone together and keep the journey connected.
+            <h1 className="text-2xl font-semibold text-foreground mb-1.5">Create your Rally</h1>
+            <p className="text-sm text-muted-foreground mb-6">
+              Set up your convoy and assembly hub, then plan routes together in the Route Planner.
             </p>
 
             {submitError && (
@@ -159,176 +219,233 @@ export default function CreateGroupPage() {
             )}
 
             <form onSubmit={handleSubmit} className="space-y-5">
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-muted-foreground">Group Name</label>
+              {/* Rally Name (Required) */}
+              <div className="space-y-2">
+                <label className="text-xs font-semibold text-muted-foreground">Rally Name</label>
                 <input
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="Manali Adventure"
+                  placeholder="Sunday Morning Convoy"
                   required
                   className="w-full bg-card border border-border rounded-xl px-4 py-3 text-sm text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:border-rally-blue transition-colors"
                 />
+                <div className="flex flex-wrap gap-1.5">
+                  {NAME_SUGGESTIONS.map((suggestion) => (
+                    <button
+                      key={suggestion}
+                      type="button"
+                      onClick={() => setName(suggestion)}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
+                        name === suggestion
+                          ? 'border-rally-blue bg-rally-blue/15 text-rally-blue'
+                          : 'border-border bg-card/60 text-muted-foreground hover:text-foreground hover:border-border/80'
+                      }`}
+                    >
+                      {suggestion}
+                    </button>
+                  ))}
+                </div>
               </div>
 
+              {/* Ride / Convoy Category */}
+              <div className="space-y-2">
+                <label className="text-xs font-semibold text-muted-foreground">Ride / Convoy Category</label>
+                <div className="grid grid-cols-2 gap-2">
+                  {CONVOY_CATEGORIES.map((cat) => {
+                    const active = category === cat.id;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setCategory(cat.id)}
+                        className={`px-3 py-2.5 rounded-xl border text-left text-xs font-semibold flex items-center gap-2 transition-all ${
+                          active
+                            ? 'border-rally-blue bg-rally-blue/15 text-foreground shadow-sm'
+                            : 'border-border bg-card text-muted-foreground hover:bg-white/5 hover:text-foreground'
+                        }`}
+                      >
+                        <span className="text-base leading-none">{cat.emoji}</span>
+                        <span>{cat.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Departure Schedule */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-muted-foreground">Departure Schedule</label>
+                  <span className="text-[11px] font-medium text-amber-400">{scheduleSummary}</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="relative">
+                    <Calendar className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-3.5 pointer-events-none" />
+                    <input
+                      type="date"
+                      value={departureDate}
+                      onChange={(e) => setDepartureDate(e.target.value)}
+                      className="w-full bg-card border border-border rounded-xl pl-8 pr-3 py-2.5 text-xs text-foreground focus:outline-none focus:border-rally-blue"
+                    />
+                  </div>
+                  <div className="relative">
+                    <Clock className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-3.5 pointer-events-none" />
+                    <input
+                      type="time"
+                      value={departureTime}
+                      onChange={(e) => setDepartureTime(e.target.value)}
+                      className="w-full bg-card border border-border rounded-xl pl-8 pr-3 py-2.5 text-xs text-foreground focus:outline-none focus:border-rally-blue"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Stage 1: Initial Assembly Hub / Meetup Point (Optional) */}
               <div className="space-y-1.5 relative">
-                <label className="text-xs font-semibold text-muted-foreground">Destination</label>
-                <input
-                  value={destination}
-                  onChange={(e) => {
-                    setDestination(e.target.value);
-                    setShowSuggestions(true);
-                  }}
-                  onFocus={() => setShowSuggestions(true)}
-                  onBlur={() => setTimeout(() => setShowSuggestions(false), 120)}
-                  placeholder="Solang Valley"
-                  required
-                  autoComplete="off"
-                  className="w-full bg-card border border-border rounded-xl px-4 py-3 text-sm text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:border-rally-blue transition-colors"
-                />
-                {showSuggestions && filteredDestinations.length > 0 && (
-                  <div className="absolute z-10 top-full mt-1.5 w-full bg-card border border-border rounded-xl overflow-hidden shadow-2xl">
-                    {filteredDestinations.map((d) => (
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-amber-400 flex items-center gap-1.5">
+                    <Flag className="w-3.5 h-3.5" />
+                    Stage 1: Initial Assembly Hub (Optional)
+                  </label>
+                  <span className="text-[10px] text-muted-foreground">Skip & pick later in planner</span>
+                </div>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-3.5 top-3.5 pointer-events-none" />
+                  <input
+                    value={meetupQuery}
+                    onChange={(e) => {
+                      setMeetupQuery(e.target.value);
+                      if (selectedMeetup && e.target.value !== selectedMeetup.name) {
+                        setSelectedMeetup(null);
+                      }
+                    }}
+                    placeholder="Where should everyone meet up first?"
+                    autoComplete="off"
+                    className="w-full bg-card border border-border rounded-xl pl-9 pr-9 py-3 text-sm text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:border-amber-500 transition-colors"
+                  />
+                  {searchingMeetup ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-muted-foreground absolute right-3 top-3.5" />
+                  ) : meetupQuery ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMeetupQuery('');
+                        setSelectedMeetup(null);
+                        setMeetupResults([]);
+                      }}
+                      className="absolute right-3 top-3.5 text-muted-foreground hover:text-foreground"
+                      aria-label="Clear meetup point"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  ) : null}
+                </div>
+
+                {meetupResults.length > 0 && (
+                  <div className="absolute z-20 top-full mt-1.5 w-full bg-card border border-border rounded-xl overflow-hidden shadow-2xl max-h-48 overflow-y-auto">
+                    {meetupResults.map((place, idx) => (
                       <button
                         type="button"
-                        key={d}
-                        onMouseDown={() => {
-                          setDestination(d);
-                          setShowSuggestions(false);
+                        key={idx}
+                        onClick={() => {
+                          setSelectedMeetup(place);
+                          setMeetupQuery(place.name);
+                          setMeetupResults([]);
                         }}
-                        className="w-full text-left px-4 py-2.5 text-sm text-foreground hover:bg-white/5 transition-colors"
+                        className="w-full text-left px-3.5 py-2.5 text-xs text-foreground hover:bg-white/5 border-b border-border/40 last:border-0 flex items-start gap-2 transition-colors"
                       >
-                        {d}
+                        <MapPin className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                        <span className="truncate">{place.name}</span>
                       </button>
                     ))}
                   </div>
                 )}
               </div>
 
+              {/* Group Capacity Slider (2–30, default 8) */}
               <div className="space-y-2">
-                <label className="text-xs font-semibold text-muted-foreground">Journey Mode</label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setJourneyMode('DIRECT_DESTINATION')}
-                    className={`p-3 rounded-xl border text-left transition-all ${
-                      journeyMode === 'DIRECT_DESTINATION'
-                        ? 'border-rally-blue bg-rally-blue/10 text-foreground'
-                        : 'border-border bg-card text-muted-foreground hover:bg-white/5'
-                    }`}
-                  >
-                    <div className="text-xs font-semibold">Direct Destination</div>
-                    <div className="text-[10px] mt-0.5 opacity-80">Navigate straight to rally endpoint</div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setJourneyMode('MEETUP_FIRST')}
-                    className={`p-3 rounded-xl border text-left transition-all ${
-                      journeyMode === 'MEETUP_FIRST'
-                        ? 'border-rally-blue bg-rally-blue/10 text-foreground'
-                        : 'border-border bg-card text-muted-foreground hover:bg-white/5'
-                    }`}
-                  >
-                    <div className="text-xs font-semibold">Meetup Point First</div>
-                    <div className="text-[10px] mt-0.5 opacity-80">Gather & verify readiness before start</div>
-                  </button>
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-muted-foreground">Group Capacity</label>
+                  <span className="flex items-center gap-1.5 text-xs font-bold text-foreground">
+                    <Users className="w-3.5 h-3.5 text-rally-blue" />
+                    {maxMembers} members
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={2}
+                  max={30}
+                  value={maxMembers}
+                  onChange={(e) => setMaxMembers(Number(e.target.value))}
+                  className="w-full accent-rally-blue cursor-pointer"
+                />
+                <div className="flex justify-between text-[10px] text-muted-foreground">
+                  <span>2 riders</span>
+                  <span>30 riders</span>
                 </div>
               </div>
 
-              {journeyMode === 'MEETUP_FIRST' && (
-                <div className="p-3.5 rounded-xl border border-rally-blue/30 bg-rally-blue/10 text-xs text-muted-foreground leading-relaxed animate-in fade-in duration-200">
-                  <span className="font-semibold text-foreground block mb-0.5">AI Meetup Point runs after members join</span>
-                  Once your group members join and share their live locations, open <span className="text-rally-blue font-medium">Route Planner</span> and click <span className="text-rally-blue font-medium">Create Meetup</span> to get AI-ranked meetup suggestions for the whole group.
+              {/* Live 6-Character Join Code Preview */}
+              <div className="rounded-xl border border-rally-blue/30 bg-rally-blue/5 p-3.5 flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                    Join Code Preview
+                  </p>
+                  <p className="text-lg font-bold tracking-[0.18em] text-rally-blue font-mono mt-0.5">
+                    {joinCodePreview}
+                  </p>
                 </div>
-              )}
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-muted-foreground">Maximum Members</label>
-                <div className="flex items-center justify-between bg-card border border-border rounded-xl px-4 py-2.5">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
-                    onClick={() => setMaxMembers((m) => Math.max(2, m - 1))}
-                    aria-label="Decrease maximum members"
-                    className="w-8 h-8 rounded-lg border border-border flex items-center justify-center text-foreground hover:bg-white/5 transition-colors"
+                    onClick={() => setJoinCodePreview(generateSixCharCode())}
+                    title="Regenerate join code"
+                    className="p-2 rounded-lg border border-border text-muted-foreground hover:text-foreground hover:bg-white/5 transition-colors"
                   >
-                    <Minus className="w-4 h-4" />
+                    <RefreshCw className="w-3.5 h-3.5" />
                   </button>
-                  <span className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                    <Users className="w-4 h-4 text-muted-foreground" />
-                    {maxMembers}
-                  </span>
                   <button
                     type="button"
-                    onClick={() => setMaxMembers((m) => Math.min(20, m + 1))}
-                    aria-label="Increase maximum members"
-                    className="w-8 h-8 rounded-lg border border-border flex items-center justify-center text-foreground hover:bg-white/5 transition-colors"
+                    onClick={handleCopyPreview}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-border text-xs font-semibold text-foreground hover:bg-white/5 transition-colors"
                   >
-                    <Plus className="w-4 h-4" />
+                    {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copied ? 'Copied' : 'Copy'}
                   </button>
                 </div>
               </div>
 
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || !name.trim()}
                 className="w-full py-3.5 rounded-xl bg-foreground text-background text-sm font-semibold hover:opacity-85 transition-opacity disabled:opacity-60 flex items-center justify-center gap-2 mt-2"
               >
-                {submitting ? 'Creating…' : 'Create Rally'}
-                {!submitting && <ArrowRight className="w-4 h-4" />}
+                <span>{submitting ? 'Creating Rally…' : 'Create Rally & Open Route Planner →'}</span>
+                {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
               </button>
             </form>
 
-            <div className="mt-6 text-center">
+            <div className="mt-5 text-center">
               <Link href="/dashboard" className="text-sm font-semibold text-muted-foreground hover:text-foreground transition-colors">
                 Return to Dashboard
               </Link>
             </div>
-          </>
-        ) : (
-          <div className="space-y-6">
-            <div>
-              <h1 className="text-2xl font-semibold text-foreground mb-2">Your Rally is ready</h1>
-              <p className="text-sm text-muted-foreground">Share this code with your group members.</p>
-            </div>
-
-            <div className="rounded-2xl border border-rally-blue/30 bg-rally-blue/5 p-6 text-center">
-              <p className="text-[11px] font-semibold text-muted-foreground tracking-wider mb-3">JOIN CODE</p>
-              <p className="text-3xl sm:text-4xl font-bold tracking-[0.1em] text-rally-blue font-mono mb-4 break-all">
-                {joinCode}
-              </p>
-              <button
-                onClick={handleCopy}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-border text-sm font-semibold text-foreground hover:bg-white/5 transition-colors"
-              >
-                {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
-                {copied ? 'Copied' : 'Copy code'}
-              </button>
-            </div>
-
-            <div className="flex flex-col sm:flex-row gap-3">
-              <button
-                onClick={() => router.push('/dashboard')}
-                className="flex-1 py-3 rounded-xl bg-foreground text-background text-sm font-semibold hover:opacity-85 transition-opacity"
-              >
-                Go to Dashboard
-              </button>
-              <button
-                onClick={handleInvite}
-                className="flex-1 py-3 rounded-xl border border-border text-foreground text-sm font-semibold hover:bg-white/5 transition-colors"
-              >
-                Invite Members
-              </button>
-            </div>
           </div>
-        )}
         </div>
-      </div>
 
-      <div className="hidden lg:block flex-1 relative p-6">
-        <div className="h-full rounded-2xl overflow-hidden">
-          <LiveMap group={previewGroup} />
+        <div className="hidden lg:block flex-1 relative p-6">
+          <div className="h-full rounded-2xl overflow-hidden">
+            <LiveMap
+              group={previewGroup}
+              customMeetup={
+                selectedMeetup
+                  ? { name: selectedMeetup.name, lat: selectedMeetup.latitude, lng: selectedMeetup.longitude }
+                  : null
+              }
+            />
+          </div>
         </div>
       </div>
-    </div>
     </RequireAuth>
   );
 }

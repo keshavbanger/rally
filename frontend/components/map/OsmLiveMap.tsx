@@ -43,6 +43,7 @@ export interface OsmLiveMapProps {
   routeAlternatives?: RouteAlt[];
   onRouteSelect?: (id: string) => void;
   customDestination?: { lat: number; lng: number; name: string };
+  customMeetup?: { name: string; lat: number; lng: number } | null;
   waypoints?: Array<{ name?: string; lat: number; lng: number; order?: number }>;
   meetupCandidates?: MeetupCandidateRecommendation[];
   selectedMeetupId?: string | null;
@@ -59,6 +60,7 @@ export default function OsmLiveMap({
   routeAlternatives,
   onRouteSelect,
   customDestination,
+  customMeetup,
   waypoints,
   meetupCandidates,
   selectedMeetupId,
@@ -201,6 +203,7 @@ export default function OsmLiveMap({
   }, []);
 
   const [autoRoute, setAutoRoute] = useState<{ lat: number; lng: number }[]>([]);
+  const [leg1MeetupRoute, setLeg1MeetupRoute] = useState<{ lat: number; lng: number }[]>([]);
 
   // ── Route alternatives calculation ────────────────────────────────────────
   const effectiveRouteAlts = useMemo<RouteAlt[]>(() => {
@@ -264,6 +267,11 @@ export default function OsmLiveMap({
   const destName = customDestination ? customDestination.name : (group?.destination ?? 'Destination');
   const hasDestination = (destLat !== 0 || destLng !== 0) && Number.isFinite(destLat) && Number.isFinite(destLng);
 
+  const meetupLat = customMeetup?.lat || group?.meetupLat || 0;
+  const meetupLng = customMeetup?.lng || group?.meetupLng || 0;
+  const meetupName = customMeetup?.name || group?.meetupName || 'Meetup Point';
+  const hasMeetup = Number.isFinite(meetupLat) && Number.isFinite(meetupLng) && meetupLat !== 0 && meetupLng !== 0;
+
   // ── Center coordinate ─────────────────────────────────────────────────────
   const center: [number, number] = useMemo(() => {
     if (deviceLoc) return [deviceLoc.lat, deviceLoc.lng];
@@ -277,18 +285,48 @@ export default function OsmLiveMap({
     return [32.3166, 77.1578];
   }, [deviceLoc, effectiveMembers, hasDestination, destLat, destLng]);
 
-  // ── Auto-calculate road route when destination is present but no route exists ──
+  // ── Auto-calculate Leg 1 (GPS -> Meetup) and fallback Convoy Route when missing ──
   useEffect(() => {
-    if (routeAlternatives && routeAlternatives.length > 0) return;
-    if (route && Array.isArray(route) && route.length > 0) return;
-    if (group?.route && Array.isArray(group.route) && group.route.length > 0) return;
-    if (!hasDestination) return;
-
+    const me = effectiveMembers.find((m) => m.isCurrentUser);
     const startPt = deviceLoc
       ? { lat: deviceLoc.lat, lng: deviceLoc.lng }
-      : (effectiveMembers[0] ? { lat: effectiveMembers[0].lat, lng: effectiveMembers[0].lng } : null);
+      : (me && me.lat !== 0 && me.lng !== 0
+          ? { lat: me.lat, lng: me.lng }
+          : (effectiveMembers[0] ? { lat: effectiveMembers[0].lat, lng: effectiveMembers[0].lng } : null));
 
-    if (!startPt || (startPt.lat === 0 && startPt.lng === 0)) return;
+    let cancelled = false;
+
+    if (hasMeetup && startPt && (startPt.lat !== 0 || startPt.lng !== 0)) {
+      calculateRoute(startPt, { lat: meetupLat, lng: meetupLng })
+        .then((routes) => {
+          if (!cancelled && routes.length > 0) {
+            const rec = routes.find((r) => r.isRecommended) || routes[0];
+            setLeg1MeetupRoute(rec.coordinates);
+          }
+        })
+        .catch(() => {});
+    } else {
+      setLeg1MeetupRoute([]);
+    }
+
+    const hasExplicitRoute =
+      (routeAlternatives && routeAlternatives.length > 0) ||
+      (route && Array.isArray(route) && route.length > 0) ||
+      (group?.route && Array.isArray(group.route) && group.route.length > 0);
+
+    if (hasExplicitRoute || !hasDestination) {
+      setAutoRoute([]);
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const convoyOrigin = hasMeetup ? { lat: meetupLat, lng: meetupLng } : startPt;
+    if (!convoyOrigin || (convoyOrigin.lat === 0 && convoyOrigin.lng === 0)) {
+      return () => {
+        cancelled = true;
+      };
+    }
 
     const destPt = { lat: destLat, lng: destLng };
     const effectiveWps = waypoints && waypoints.length > 0 ? waypoints : (group?.waypoints ?? []);
@@ -296,8 +334,7 @@ export default function OsmLiveMap({
       .filter((w) => w.lat && w.lng && (w.lat !== 0 || w.lng !== 0))
       .map((w) => ({ lat: w.lat, lng: w.lng }));
 
-    let cancelled = false;
-    calculateRoute(startPt, destPt, intermediates.length > 0 ? intermediates : undefined)
+    calculateRoute(convoyOrigin, destPt, intermediates.length > 0 ? intermediates : undefined)
       .then((routes) => {
         if (!cancelled && routes.length > 0) {
           const rec = routes.find((r) => r.isRecommended) || routes[0];
@@ -311,7 +348,7 @@ export default function OsmLiveMap({
     return () => {
       cancelled = true;
     };
-  }, [hasDestination, destLat, destLng, deviceLoc, effectiveMembers, waypoints, group?.waypoints, routeAlternatives, route, group?.route]);
+  }, [hasDestination, destLat, destLng, hasMeetup, meetupLat, meetupLng, deviceLoc, effectiveMembers, waypoints, group?.waypoints, routeAlternatives, route, group?.route]);
 
   // ── Import Leaflet on client mount ─────────────────────────────────────────
   useEffect(() => {
@@ -406,14 +443,26 @@ export default function OsmLiveMap({
 
     polylinesLayerRef.current.clearLayers();
 
-    if (!showRoute || effectiveRouteAlts.length === 0) return;
+    if (!showRoute || (effectiveRouteAlts.length === 0 && leg1MeetupRoute.length === 0)) return;
 
+    // Leg 1 (Your GPS -> Meetup) in bright amber dashed
+    if (hasMeetup && leg1MeetupRoute.length >= 2) {
+      const leg1LatLngs = leg1MeetupRoute.map((pt) => [pt.lat, pt.lng]);
+      L.polyline(leg1LatLngs, {
+        color: '#F59E0B',
+        weight: 4.5,
+        opacity: 0.95,
+        dashArray: '8, 8',
+      }).addTo(polylinesLayerRef.current);
+    }
+
+    // Leg 2 (Meetup / Convoy -> Final Destination) in solid cyan/blue
     effectiveRouteAlts.forEach((alt) => {
       const latlngs = alt.coordinates.map((pt) => [pt.lat, pt.lng]);
       if (latlngs.length < 2) return;
 
       const polyline = L.polyline(latlngs, {
-        color: alt.selected ? '#00C2FF' : (isLight ? '#94A3B8' : '#4B5563'),
+        color: alt.selected ? '#19BFFF' : (isLight ? '#94A3B8' : '#4B5563'),
         weight: alt.selected ? 5 : 4,
         opacity: alt.selected ? 0.95 : 0.6,
         dashArray: alt.selected ? undefined : '6, 8',
@@ -425,7 +474,7 @@ export default function OsmLiveMap({
 
       polyline.addTo(polylinesLayerRef.current);
     });
-  }, [L, showRoute, effectiveRouteAlts, onRouteSelect, isLight]);
+  }, [L, showRoute, effectiveRouteAlts, leg1MeetupRoute, hasMeetup, onRouteSelect, isLight]);
 
   // ── Render Markers ────────────────────────────────────────────────────────
   useEffect(() => {
@@ -438,52 +487,57 @@ export default function OsmLiveMap({
     const popupSub = isLight ? '#64748B' : '#94A3B8';
     const popupBorder = isLight ? '#E2E8F0' : 'rgba(255,255,255,0.12)';
 
-    // 1. Destination Marker
+    // 1. Stage 2: Final Destination Marker
     if (hasDestination) {
       const destIcon = L.divIcon({
         className: 'rally-dest-marker',
         html: `
-          <div style="position:relative;width:34px;height:34px;display:flex;align-items:center;justify-content:center;">
-            <div style="width:16px;height:16px;border-radius:4px;background:#00C2FF;transform:rotate(45deg);box-shadow:0 0 14px rgba(0,194,255,0.9);border:2px solid #ffffff;"></div>
+          <div style="position:relative;display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-80%);">
+            <div style="margin-bottom:4px;padding:2px 6px;border-radius:6px;background:rgba(10,10,10,0.92);border:1px solid rgba(25,191,255,0.6);color:#19BFFF;font-size:10px;font-weight:800;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.35);">
+              🏁 STAGE 2: FINAL DESTINATION
+            </div>
+            <div style="width:30px;height:30px;border-radius:8px;background:#19BFFF;box-shadow:0 0 16px rgba(25,191,255,0.9);border:2px solid #ffffff;display:flex;align-items:center;justify-content:center;font-size:14px;">🏁</div>
+            <div style="margin-top:3px;padding:1px 6px;border-radius:4px;background:rgba(10,10,10,0.85);color:#fff;font-size:10px;font-weight:600;white-space:nowrap;">${destName}</div>
           </div>
         `,
-        iconSize: [34, 34],
-        iconAnchor: [17, 17],
+        iconSize: [0, 0],
+        iconAnchor: [0, 0],
       });
 
       const destMarker = L.marker([destLat, destLng], { icon: destIcon }).addTo(markersLayerRef.current);
       destMarker.bindPopup(`
         <div style="background:${popupBg};color:${popupText};padding:6px 10px;border-radius:8px;font-family:sans-serif;box-shadow:0 4px 14px rgba(0,0,0,0.12);border:1px solid ${popupBorder};">
-          <div style="font-weight:700;font-size:12px;color:#00C2FF;">${destName}</div>
-          <div style="font-size:11px;color:${popupSub};">Trip Destination</div>
+          <div style="font-weight:700;font-size:12px;color:#19BFFF;">🏁 ${destName}</div>
+          <div style="font-size:11px;color:${popupSub};">Stage 2: Final Destination</div>
         </div>
       `);
     }
 
-    // 1b. Common Meetup Marker (visually distinct from destination)
-    const meetupLat = group?.meetupLat ?? 0;
-    const meetupLng = group?.meetupLng ?? 0;
-    const meetupName = group?.meetupName || 'Meetup Point';
-    const hasMeetup = meetupLat !== 0 && meetupLng !== 0;
-
+    // 1b. Stage 1: Meetup Point Marker (Assembly Hub)
     if (hasMeetup) {
       const meetupIcon = L.divIcon({
         className: 'rally-meetup-marker',
         html: `
-          <div style="position:relative;width:32px;height:32px;display:flex;align-items:center;justify-content:center;">
-            <div style="position:absolute;width:100%;height:100%;border-radius:50%;background:#F59E0B;opacity:0.3;animation:pulse 2s infinite;"></div>
-            <div style="width:24px;height:24px;border-radius:50%;background:#F59E0B;border:2px solid #ffffff;box-shadow:0 0 14px rgba(245,158,11,0.9);display:flex;align-items:center;justify-content:center;color:#000;font-size:11px;font-weight:900;">🚩</div>
+          <div style="position:relative;display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-82%);">
+            <div style="margin-bottom:5px;padding:3px 8px;border-radius:6px;background:rgba(10,10,10,0.94);border:1px solid rgba(245,158,11,0.7);text-align:center;white-space:nowrap;box-shadow:0 2px 10px rgba(0,0,0,0.4);">
+              <div style="font-size:9px;font-weight:800;color:#FBBF24;letter-spacing:0.04em;">📍 STAGE 1: MEETUP POINT</div>
+              <div style="font-size:10px;font-weight:700;color:#F59E0B;">${meetupName}</div>
+            </div>
+            <div style="position:relative;width:36px;height:36px;display:flex;align-items:center;justify-content:center;">
+              <div style="position:absolute;width:100%;height:100%;border-radius:50%;background:rgba(251,191,36,0.4);animation:ping 1s cubic-bezier(0,0,0.2,1) infinite;"></div>
+              <div style="position:relative;width:30px;height:30px;border-radius:50%;background:#F59E0B;border:2px solid #ffffff;box-shadow:0 0 16px rgba(245,158,11,0.9);display:flex;align-items:center;justify-content:center;font-size:13px;">🚩</div>
+            </div>
           </div>
         `,
-        iconSize: [32, 32],
-        iconAnchor: [16, 16],
+        iconSize: [0, 0],
+        iconAnchor: [0, 0],
       });
 
       const meetupMarker = L.marker([meetupLat, meetupLng], { icon: meetupIcon }).addTo(markersLayerRef.current);
       meetupMarker.bindPopup(`
-        <div style="background:${popupBg};color:${popupText};padding:6px 10px;border-radius:8px;font-family:sans-serif;box-shadow:0 4px 14px rgba(0,0,0,0.12);border:1px solid ${popupBorder};">
-          <div style="font-weight:700;font-size:12px;color:#F59E0B;">🚩 ${meetupName}</div>
-          <div style="font-size:11px;color:${popupSub};">Common Meetup Point</div>
+        <div style="background:${popupBg};color:${popupText};padding:8px 10px;border-radius:8px;font-family:sans-serif;max-width:230px;box-shadow:0 4px 14px rgba(0,0,0,0.12);border:1px solid ${popupBorder};">
+          <div style="font-weight:700;font-size:12px;color:#F59E0B;">${meetupName}</div>
+          <div style="font-size:11px;color:${popupText};margin-top:2px;">🚩 Assembly Point: All members must gather and check in here before rolling out.</div>
         </div>
       `);
     }
@@ -772,7 +826,7 @@ export default function OsmLiveMap({
         memberMarkersRef.current.set(memberId, marker);
       }
     });
-  }, [L, effectiveMembers, group?.members, group?.meetupLat, group?.meetupLng, group?.meetupName, deviceLoc, hasDestination, destLat, destLng, destName, showStart, effectiveRouteAlts, alerts, isLight, waypoints, group?.waypoints, livePositions, nowMs, meetupCandidates, selectedMeetupId]);
+  }, [L, effectiveMembers, group?.members, hasMeetup, meetupLat, meetupLng, meetupName, deviceLoc, hasDestination, destLat, destLng, destName, showStart, effectiveRouteAlts, alerts, isLight, waypoints, group?.waypoints, livePositions, nowMs, meetupCandidates, selectedMeetupId]);
 
   // ── requestAnimationFrame LERP Marker Interpolation ──────────────────────
   useEffect(() => {
@@ -812,6 +866,7 @@ export default function OsmLiveMap({
     const points: [number, number][] = [];
     effectiveMembers.forEach((m) => points.push([m.lat, m.lng]));
     if (hasDestination) points.push([destLat, destLng]);
+    if (hasMeetup) points.push([meetupLat, meetupLng]);
     if (deviceLoc) points.push([deviceLoc.lat, deviceLoc.lng]);
     const effectiveWps = waypoints && waypoints.length > 0 ? waypoints : (group?.waypoints ?? []);
     effectiveWps.forEach((wp) => {
@@ -829,7 +884,7 @@ export default function OsmLiveMap({
       mapInstanceRef.current.setView(center, 14);
       initialFitDoneRef.current = true;
     }
-  }, [L, effectiveMembers, hasDestination, destLat, destLng, deviceLoc, effectiveRouteAlts, center, waypoints, group?.waypoints]);
+  }, [L, effectiveMembers, hasDestination, destLat, destLng, hasMeetup, meetupLat, meetupLng, deviceLoc, effectiveRouteAlts, center, waypoints, group?.waypoints]);
 
   // ── Controls Handlers ─────────────────────────────────────────────────────
   const handleLocateMe = useCallback(() => {
@@ -847,6 +902,7 @@ export default function OsmLiveMap({
     const points: [number, number][] = [];
     effectiveMembers.forEach((m) => points.push([m.lat, m.lng]));
     if (hasDestination) points.push([destLat, destLng]);
+    if (hasMeetup) points.push([meetupLat, meetupLng]);
     if (deviceLoc) points.push([deviceLoc.lat, deviceLoc.lng]);
     const effectiveWps = waypoints && waypoints.length > 0 ? waypoints : (group?.waypoints ?? []);
     effectiveWps.forEach((wp) => {
@@ -859,7 +915,7 @@ export default function OsmLiveMap({
     } else if (points.length === 1) {
       mapInstanceRef.current.flyTo(points[0], 15, { duration: 0.6 });
     }
-  }, [effectiveMembers, hasDestination, destLat, destLng, deviceLoc, effectiveRouteAlts, waypoints, group?.waypoints]);
+  }, [effectiveMembers, hasDestination, destLat, destLng, hasMeetup, meetupLat, meetupLng, deviceLoc, effectiveRouteAlts, waypoints, group?.waypoints]);
 
   const handleZoomIn = useCallback(() => {
     mapInstanceRef.current?.zoomIn();

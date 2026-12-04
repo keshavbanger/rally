@@ -36,6 +36,17 @@ export type SessionStatus = 'CREATED' | 'MEETUP' | 'READY' | 'ACTIVE' | 'PAUSED'
 export type ArrivalStatus = 'NOT_ARRIVED' | 'ARRIVED' | 'READY';
 export type SuggestionStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
 
+export interface ApiGroupRouteData {
+  destination_name: string;
+  latitude: number;
+  longitude: number;
+  polyline: Array<{ lat: number; lng: number }>;
+  waypoints?: Array<{ name?: string; lat: number; lng: number; order?: number }>;
+  distance_meters?: number | null;
+  duration_seconds?: number | null;
+  updated_at?: string;
+}
+
 export interface ApiGroup {
   id: string;
   name: string;
@@ -52,6 +63,7 @@ export interface ApiGroup {
   meetup_name?: string | null;
   meetup_latitude?: number | null;
   meetup_longitude?: number | null;
+  route_data?: ApiGroupRouteData | null;
   created_at: string;
   updated_at: string;
 }

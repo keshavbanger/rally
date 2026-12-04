@@ -369,18 +369,23 @@ class RestGroupService implements GroupService {
 export const groupService: GroupService = new RestGroupService();
 
 export function buildPreviewGroup(input: Partial<CreateGroupInput>): Group {
+  const hasDest = Boolean(input.destination?.trim());
   return {
     id: 'preview',
     name: input.name?.trim() || 'Your Rally',
-    destination: input.destination?.trim() || DESTINATION.name,
-    destinationLat: DESTINATION.lat,
-    destinationLng: DESTINATION.lng,
-    maxMembers: input.maxMembers ?? 5,
-    joinCode: 'RALLY-XXXXX',
+    destination: hasDest ? input.destination!.trim() : '',
+    destinationLat: hasDest ? DESTINATION.lat : 0,
+    destinationLng: hasDest ? DESTINATION.lng : 0,
+    journeyMode: input.journeyMode ?? 'MEETUP_FIRST',
+    meetupName: input.meetupName ?? null,
+    meetupLat: input.meetupLat ?? null,
+    meetupLng: input.meetupLng ?? null,
+    maxMembers: input.maxMembers ?? 8,
+    joinCode: input.joinCode || 'RALLY6',
     createdAt: Date.now(),
     members: [],
     alerts: [],
-    route: buildRoute(),
+    route: hasDest ? buildRoute() : [],
     trip: { distanceKm: 0, durationMin: 0, membersCount: 1, alertsCount: 0, startedAt: Date.now() },
     risk: { score: 100, level: 'LOW RISK' },
     paused: false,
