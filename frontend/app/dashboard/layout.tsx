@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import { usePathname } from 'next/navigation';
 import Sidebar from '@/components/dashboard/Sidebar';
 import BottomNav from '@/components/dashboard/BottomNav';
 import SosButton from '@/components/dashboard/SosButton';
@@ -25,16 +26,24 @@ function DashboardLocationLifecycle() {
 }
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const isTacticalCanvas = pathname === '/dashboard' || pathname === '/dashboard/route';
+
   return (
     <RequireAuth>
       <DashboardLocationLifecycle />
-      <div className="min-h-screen bg-background flex">
-        <Sidebar />
-        <div className="flex-1 min-w-0 pb-16 md:pb-0">{children}</div>
-        <SosButton />
-        <BottomNav />
-      </div>
+      {isTacticalCanvas ? (
+        <div className="h-[100dvh] w-full overflow-hidden overscroll-none bg-black relative">
+          {children}
+        </div>
+      ) : (
+        <div className="min-h-[100dvh] bg-background flex">
+          <Sidebar />
+          <div className="flex-1 min-w-0 pb-16 md:pb-0">{children}</div>
+          <SosButton />
+          <BottomNav />
+        </div>
+      )}
     </RequireAuth>
   );
 }
-

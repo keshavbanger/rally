@@ -1679,6 +1679,19 @@ class RallyGroupService implements GroupService {
     });
   }
 
+  sendQuickAction(
+    action: 'fuel_stop' | 'hazard_flat' | 'quick_break' | 'drop_pin',
+    options?: { label?: string; emoji?: string; latitude?: number | null; longitude?: number | null }
+  ): void {
+    this.socket?.sendQuickAction({
+      action,
+      label: options?.label,
+      emoji: options?.emoji,
+      latitude: options?.latitude ?? null,
+      longitude: options?.longitude ?? null,
+    });
+  }
+
   /** The most recent dashboard response backing the current `group` —
    * kept in sync with it (refreshed just before rebuildGroup() runs), so
    * pages that need route/eta/weather/notifications detail beyond the

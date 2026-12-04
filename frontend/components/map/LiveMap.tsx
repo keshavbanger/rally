@@ -67,6 +67,10 @@ interface LiveMapProps {
   /** When true or when route is null/absent, shows a prompt/button ("Set Destination") */
   showNoRoutePrompt?: boolean;
   onSetDestination?: () => void;
+  hideBuiltInControls?: boolean;
+  recenterTrigger?: number;
+  layerMode?: 'dark' | 'satellite';
+  droppedPins?: Array<{ id: string; label: string; emoji?: string; userName?: string; lat: number; lng: number }>;
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -96,6 +100,10 @@ function MapContent({
   deviceLoc,
   showNoRoutePrompt,
   onSetDestination,
+  hideBuiltInControls,
+  recenterTrigger,
+  layerMode = 'dark',
+  droppedPins,
 }: LiveMapProps & { deviceLoc: google.maps.LatLngLiteral | null }) {
   const router = useRouter();
   const map = useMap();
@@ -393,23 +401,25 @@ function MapContent({
 
     if (!showRoute || (!effectiveRouteAlts.length && !leg1MeetupRoute.length)) return;
 
-    // Two-Stage Hierarchy: Leg 1 (Your GPS -> Meetup) in bright amber dashed
+    // Two-Stage Hierarchy: Leg 1 (Your GPS -> Meetup) in amber/gold with white directional arrowheads
     if (hasMeetup && leg1MeetupRoute.length >= 2) {
       const leg1Line = new google.maps.Polyline({
         path: leg1MeetupRoute,
-        strokeColor: '#F59E0B',
-        strokeOpacity: 0,
-        strokeWeight: 4,
+        strokeColor: '#FFB703',
+        strokeOpacity: 0.9,
+        strokeWeight: 4.5,
         icons: [
           {
             icon: {
-              path: 'M 0,-1 0,1',
-              strokeOpacity: 1,
-              strokeColor: '#F59E0B',
+              path: google.maps.SymbolPath.FORWARD_CLOSED_ARROW,
               scale: 3,
+              fillColor: '#FFFFFF',
+              fillOpacity: 1,
+              strokeColor: '#FFFFFF',
+              strokeWeight: 1.5,
             },
-            offset: '0',
-            repeat: '16px',
+            offset: '20px',
+            repeat: '48px',
           },
         ],
         zIndex: 4,
@@ -418,11 +428,11 @@ function MapContent({
       polylinesRef.current.push(leg1Line);
     }
 
-    // Leg 2 (Meetup / Convoy -> Final Destination) in solid cyan/blue
+    // Leg 2 (Meetup / Convoy -> Final Destination) in electric cyan/blue
     effectiveRouteAlts.forEach((alt) => {
       const line = new google.maps.Polyline({
         path:         alt.coordinates,
-        strokeColor:  alt.selected ? '#19BFFF' : '#6B7280',
+        strokeColor:  alt.selected ? '#00B4D8' : '#6B7280',
         strokeWeight: alt.selected ? 5 : 4,
         strokeOpacity: alt.selected ? 1 : 0.6,
         zIndex: alt.selected ? 3 : 2,
@@ -501,6 +511,17 @@ function MapContent({
       map.setZoom(16);
     }
   }, [map, effectiveMembers, deviceLoc]);
+
+  useEffect(() => {
+    if (recenterTrigger && recenterTrigger > 0) {
+      handleLocateMe();
+    }
+  }, [recenterTrigger, handleLocateMe]);
+
+  useEffect(() => {
+    if (!map) return;
+    map.setMapTypeId(layerMode === 'satellite' ? 'hybrid' : 'roadmap');
+  }, [map, layerMode]);
 
   const handleFitGroup = useCallback(() => {
     if (!map) return;
@@ -695,52 +716,96 @@ function MapContent({
         );
       })}
 
-      {/* ── Member markers ───────────────────────────────────────────────── */}
+      {/* ── Convoy Dropped Pins ─────────────────────────────────────────── */}
+      {(droppedPins ?? []).map((pin) => (
+        <AdvancedMarker
+          key={`pin-${pin.id}`}
+          position={{ lat: pin.lat, lng: pin.lng }}
+          onClick={() => setActivePopup(`pin-${pin.id}`)}
+        >
+          <div className="relative flex flex-col items-center cursor-pointer">
+            <div className="mb-1 px-2 py-0.5 rounded-full bg-black/90 border border-[#FFB703]/60 text-[#FFB703] text-[10px] font-bold whitespace-nowrap shadow-md">
+              {pin.emoji || '📍'} {pin.label}
+            </div>
+            <div className="w-7 h-7 rounded-full bg-[#FFB703] border-2 border-white flex items-center justify-center text-xs shadow-lg">
+              {pin.emoji || '📍'}
+            </div>
+          </div>
+          {activePopup === `pin-${pin.id}` && (
+            <InfoWindow onClose={() => setActivePopup(null)} position={{ lat: pin.lat, lng: pin.lng }}>
+              <div style={{ color: '#000', fontSize: 12, fontWeight: 700 }}>{pin.emoji || '📍'} {pin.label}</div>
+              {pin.userName && <div style={{ color: '#555', fontSize: 11 }}>Dropped by {pin.userName}</div>}
+            </InfoWindow>
+          )}
+        </AdvancedMarker>
+      ))}
+
+      {/* ── Member markers (Vehicle Puck + Heading Chevron + Leader Crown) ── */}
       {[...currentUserMarkers, ...effectiveMembers.filter((m) => !m.isCurrentUser)].map((m: any) => {
         const style = STATUS_STYLE[m.status as keyof typeof STATUS_STYLE] || STATUS_STYLE.safe;
         const initial = (m.name || 'Y').charAt(0).toUpperCase();
+        const headingDeg = typeof m.headingDeg === 'number' && Number.isFinite(m.headingDeg) ? m.headingDeg : 0;
+        const isLeaderRole = m.role === 'Leader';
+        const speedKmh = typeof m.speedKmh === 'number' && Number.isFinite(m.speedKmh) ? Math.max(0, Math.round(m.speedKmh)) : 0;
+
         if (m.isCurrentUser) {
-          // Distinct pulsing blue marker for the current user
+          // Distinct pulsing vehicle puck for the current user
           return (
             <AdvancedMarker
               key={m.id}
               position={{ lat: m.lat, lng: m.lng }}
               onClick={() => setActivePopup(`member-${m.id}`)}
             >
-              <div style={{ position: 'relative', width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                {/* Outer pulse ring */}
+              <div style={{ position: 'relative', width: 48, height: 48, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                 <div style={{
                   position: 'absolute', width: '100%', height: '100%',
-                  borderRadius: '50%', background: '#19BFFF', opacity: 0.25,
+                  borderRadius: '50%', background: '#00E676', opacity: 0.25,
                   animation: 'pulse 2s ease-in-out infinite',
                 }} />
-                {/* Inner solid dot */}
+                {/* Directional heading chevron */}
                 <div style={{
-                  width: 30, height: 30, borderRadius: '50%',
-                  background: '#19BFFF',
-                  border: '3px solid #fff',
-                  boxShadow: '0 0 16px rgba(25,191,255,0.9)',
+                  position: 'absolute', inset: -4,
+                  transform: `rotate(${headingDeg}deg)`,
+                  transition: 'transform 0.3s ease-out',
+                  display: 'flex', justifyContent: 'center', pointerEvents: 'none',
+                }}>
+                  <div style={{
+                    width: 0, height: 0,
+                    borderLeft: '6px solid transparent',
+                    borderRight: '6px solid transparent',
+                    borderBottom: '10px solid #00E676',
+                  }} />
+                </div>
+                {/* Inner vehicle puck */}
+                <div style={{
+                  width: 32, height: 32, borderRadius: '50%',
+                  background: '#00E676',
+                  border: `3px solid ${isLeaderRole ? '#FFB703' : '#fff'}`,
+                  boxShadow: `0 0 16px ${isLeaderRole ? 'rgba(255,183,3,0.9)' : 'rgba(0,230,118,0.9)'}`,
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  color: '#000', fontSize: 11, fontWeight: 800,
+                  color: '#000', fontSize: 11, fontWeight: 900,
                 }}>
                   {initial}
                 </div>
+                {isLeaderRole && (
+                  <div style={{ position: 'absolute', top: -6, right: -2, fontSize: 12 }}>👑</div>
+                )}
                 <div style={{
-                  position: 'absolute', bottom: -16, left: '50%',
+                  position: 'absolute', bottom: -17, left: '50%',
                   transform: 'translateX(-50%)',
-                  fontSize: 9, fontWeight: 800, color: '#19BFFF',
-                  letterSpacing: '0.08em', whiteSpace: 'nowrap',
-                  textShadow: '0 0 6px rgba(25,191,255,0.8)',
+                  fontSize: 9, fontWeight: 800, color: '#00E676',
+                  background: 'rgba(0,0,0,0.9)', padding: '1px 5px', borderRadius: 999,
+                  border: '1px solid rgba(0,230,118,0.5)', whiteSpace: 'nowrap',
                 }}>
-                  YOU
+                  YOU · {speedKmh} km/h
                 </div>
               </div>
               {activePopup === `member-${m.id}` && (
                 <InfoWindow onClose={() => setActivePopup(null)} position={{ lat: m.lat, lng: m.lng }}>
                   <div style={{ color: '#000', fontSize: 12, fontWeight: 700 }}>
-                    {m.name || 'You'} <span style={{ color: '#888', fontWeight: 400, fontSize: 10 }}>(You)</span>
+                    {isLeaderRole ? '👑 ' : ''}{m.name || 'You'} <span style={{ color: '#888', fontWeight: 400, fontSize: 10 }}>(You)</span>
                   </div>
-                  <div style={{ color: '#888', fontSize: 11 }}>Live location · {m.speedKmh ?? 0} km/h</div>
+                  <div style={{ color: '#059669', fontSize: 11, fontWeight: 600 }}>Live GPS · {speedKmh} km/h</div>
                 </InfoWindow>
               )}
             </AdvancedMarker>
@@ -749,6 +814,7 @@ function MapContent({
         const isMemberOffline = !m.online || m.status === 'offline';
         const isMemberStale = !isMemberOffline && (m.status === 'stale' || Boolean(m.isLocationStale));
         const displayFirst = (m.name || 'Member').split(' ')[0];
+        const puckColor = isLeaderRole ? '#FFB703' : style.hex;
         return (
           <AdvancedMarker
             key={m.id}
@@ -758,8 +824,8 @@ function MapContent({
             <div
               style={{
                 position: 'relative',
-                width: 36,
-                height: 36,
+                width: 40,
+                height: 40,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -768,39 +834,57 @@ function MapContent({
               }}
             >
               {!isMemberOffline && (
-                <div style={{ position: 'absolute', width: '100%', height: '100%', borderRadius: '50%', background: style.hex, opacity: isMemberStale ? 0.15 : 0.3 }} />
+                <>
+                  <div style={{ position: 'absolute', width: '100%', height: '100%', borderRadius: '50%', background: puckColor, opacity: isMemberStale ? 0.15 : 0.3 }} />
+                  <div style={{
+                    position: 'absolute', inset: -3,
+                    transform: `rotate(${headingDeg}deg)`,
+                    transition: 'transform 0.3s ease-out',
+                    display: 'flex', justifyContent: 'center', pointerEvents: 'none',
+                  }}>
+                    <div style={{
+                      width: 0, height: 0,
+                      borderLeft: '5px solid transparent',
+                      borderRight: '5px solid transparent',
+                      borderBottom: `8px solid ${puckColor}`,
+                    }} />
+                  </div>
+                </>
               )}
               <div style={{
-                width: 28,
-                height: 28,
+                width: 30,
+                height: 30,
                 borderRadius: '50%',
-                background: isMemberOffline ? '#1E293B' : '#0A0A0A',
-                border: `2px ${isMemberOffline || isMemberStale ? 'dashed' : 'solid'} ${isMemberOffline ? '#94A3B8' : style.hex}`,
+                background: isMemberOffline ? '#1E293B' : '#0B0F19',
+                border: `2.5px ${isMemberOffline || isMemberStale ? 'dashed' : 'solid'} ${isMemberOffline ? '#94A3B8' : puckColor}`,
                 color: isMemberOffline ? '#94A3B8' : '#fff',
                 fontSize: 11,
-                fontWeight: 700,
+                fontWeight: 800,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                boxShadow: isMemberOffline ? 'none' : `0 0 10px ${style.hex}`,
+                boxShadow: isMemberOffline ? 'none' : `0 0 12px ${puckColor}`,
               }}>
                 {initial}
               </div>
+              {isLeaderRole && (
+                <div style={{ position: 'absolute', top: -7, right: -2, fontSize: 11 }}>👑</div>
+              )}
               <div style={{
                 position: 'absolute',
-                bottom: -15,
+                bottom: -17,
                 left: '50%',
                 transform: 'translateX(-50%)',
                 fontSize: 9,
                 fontWeight: 800,
-                color: isMemberOffline ? '#94A3B8' : style.hex,
-                background: '#0F172A',
-                padding: '1px 4px',
-                borderRadius: 3,
-                border: `1px solid ${isMemberOffline ? '#94A3B8' : style.hex}`,
+                color: isMemberOffline ? '#94A3B8' : puckColor,
+                background: '#0B0F19',
+                padding: '1px 5px',
+                borderRadius: 999,
+                border: `1px solid ${isMemberOffline ? '#94A3B8' : puckColor}`,
                 whiteSpace: 'nowrap',
               }}>
-                {displayFirst}{isMemberOffline ? ' (Offline)' : isMemberStale ? ' (Stale)' : ''}
+                {displayFirst}{isMemberOffline ? ' · Offline' : speedKmh > 0 ? ` · ${speedKmh} km/h` : isMemberStale ? ' · Stale' : ''}
               </div>
             </div>
             {activePopup === `member-${m.id}` && (
@@ -837,6 +921,7 @@ function MapContent({
       )}
 
       {/* ── Floating map controls ───────────────────────────────────────── */}
+      {!hideBuiltInControls && (
       <div className="absolute top-4 right-4 z-[1000] flex flex-col gap-2">
         <MapControlButton onClick={handleLocateMe} label="Recenter">
           <LocateFixed className="w-4 h-4" />
@@ -865,6 +950,7 @@ function MapContent({
           <RouteIcon className="w-4 h-4" />
         </MapControlButton>
       </div>
+      )}
     </>
   );
 }
@@ -908,7 +994,13 @@ export default function LiveMap(props: LiveMapProps) {
   }
 
   return (
-    <div className="relative w-full h-full min-h-[420px] rounded-2xl overflow-hidden border border-border">
+    <div
+      className={`relative w-full h-full overflow-hidden ${
+        props.hideBuiltInControls
+          ? 'min-h-full'
+          : 'min-h-[420px] rounded-2xl border border-border'
+      }`}
+    >
       <APIProvider
         apiKey={GOOGLE_MAPS_API_KEY}
         libraries={['places', 'geometry']}

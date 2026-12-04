@@ -304,3 +304,38 @@ async def test_storage_failure_never_falsely_claims_permanent_storage(mock_recor
 
     assert response["type"] == "location_ack"
     assert response["data"]["accepted"] is False
+
+
+async def test_quick_action_broadcasts_convoy_ping(fake_redis):
+    from unittest.mock import AsyncMock
+
+    with patch("app.websocket.handlers.publish_event", new=AsyncMock()) as mock_pub:
+        response = await _handle(
+            {
+                "type": "quick_action",
+                "data": {
+                    "action": "fuel_stop",
+                    "label": "Need Fuel Stop",
+                    "emoji": "⛽",
+                    "latitude": 19.076,
+                    "longitude": 72.8777,
+                },
+            },
+            fake_redis,
+        )
+    assert response["type"] == "quick_action_ack"
+    assert response["data"]["accepted"] is True
+    assert response["data"]["action"] == "fuel_stop"
+    mock_pub.assert_awaited_once()
+    published = mock_pub.await_args.args[2]
+    assert published["type"] == "quick_action"
+    assert published["data"]["action"] == "fuel_stop"
+
+
+async def test_unsupported_quick_action_returns_invalid_message(fake_redis):
+    response = await _handle(
+        {"type": "quick_action", "data": {"action": "unknown_ping"}},
+        fake_redis,
+    )
+    assert response["type"] == "error"
+    assert response["data"]["code"] == "INVALID_MESSAGE"

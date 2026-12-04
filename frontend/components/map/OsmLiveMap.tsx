@@ -50,6 +50,10 @@ export interface OsmLiveMapProps {
   showNoRoutePrompt?: boolean;
   onSetDestination?: () => void;
   deviceLoc?: { lat: number; lng: number } | null;
+  hideBuiltInControls?: boolean;
+  recenterTrigger?: number;
+  layerMode?: 'dark' | 'satellite';
+  droppedPins?: Array<{ id: string; label: string; emoji?: string; userName?: string; lat: number; lng: number }>;
 }
 
 export default function OsmLiveMap({
@@ -67,6 +71,10 @@ export default function OsmLiveMap({
   showNoRoutePrompt,
   onSetDestination,
   deviceLoc: propDeviceLoc,
+  hideBuiltInControls,
+  recenterTrigger,
+  layerMode = 'dark',
+  droppedPins,
 }: OsmLiveMapProps) {
   const router = useRouter();
   const { resolvedTheme } = useTheme();
@@ -414,11 +422,22 @@ export default function OsmLiveMap({
     };
   }, [L]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ── Update Tiles on Theme Change ───────────────────────────────────────────
+  // ── Update Tiles on Theme / Layer Mode Change ────────────────────────────
   useEffect(() => {
     if (!L || !mapInstanceRef.current || !tilesLayerRef.current) return;
 
     tilesLayerRef.current.clearLayers();
+    if (layerMode === 'satellite') {
+      L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        {
+          maxZoom: 18,
+          attribution: '&copy; Esri Imagery',
+        }
+      ).addTo(tilesLayerRef.current);
+      return;
+    }
+
     const variant = isLight ? 'Light' : 'Dark';
 
     L.tileLayer(
@@ -435,7 +454,7 @@ export default function OsmLiveMap({
         maxZoom: 16,
       }
     ).addTo(tilesLayerRef.current);
-  }, [L, isLight]);
+  }, [L, isLight, layerMode]);
 
   // ── Render Polylines ───────────────────────────────────────────────────────
   useEffect(() => {
@@ -445,24 +464,29 @@ export default function OsmLiveMap({
 
     if (!showRoute || (effectiveRouteAlts.length === 0 && leg1MeetupRoute.length === 0)) return;
 
-    // Leg 1 (Your GPS -> Meetup) in bright amber dashed
+    // Leg 1 (Your GPS -> Meetup) in glowing amber/gold with white directional dash overlay
     if (hasMeetup && leg1MeetupRoute.length >= 2) {
       const leg1LatLngs = leg1MeetupRoute.map((pt) => [pt.lat, pt.lng]);
       L.polyline(leg1LatLngs, {
-        color: '#F59E0B',
-        weight: 4.5,
+        color: '#FFB703',
+        weight: 6,
+        opacity: 0.9,
+      }).addTo(polylinesLayerRef.current);
+      L.polyline(leg1LatLngs, {
+        color: '#FFFFFF',
+        weight: 2.5,
         opacity: 0.95,
-        dashArray: '8, 8',
+        dashArray: '6, 14',
       }).addTo(polylinesLayerRef.current);
     }
 
-    // Leg 2 (Meetup / Convoy -> Final Destination) in solid cyan/blue
+    // Leg 2 (Meetup / Convoy -> Final Destination) in electric cyan
     effectiveRouteAlts.forEach((alt) => {
       const latlngs = alt.coordinates.map((pt) => [pt.lat, pt.lng]);
       if (latlngs.length < 2) return;
 
       const polyline = L.polyline(latlngs, {
-        color: alt.selected ? '#19BFFF' : (isLight ? '#94A3B8' : '#4B5563'),
+        color: alt.selected ? '#00B4D8' : (isLight ? '#94A3B8' : '#4B5563'),
         weight: alt.selected ? 5 : 4,
         opacity: alt.selected ? 0.95 : 0.6,
         dashArray: alt.selected ? undefined : '6, 8',
@@ -644,6 +668,25 @@ export default function OsmLiveMap({
       });
     }
 
+      // 3b. Dropped Convoy Pins
+      (droppedPins ?? []).forEach((pin) => {
+        if (!pin.lat || !pin.lng) return;
+        const pinIcon = L.divIcon({
+          className: 'rally-dropped-pin',
+          html: `
+            <div style="display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-80%);">
+              <div style="margin-bottom:3px;padding:1px 6px;border-radius:999px;background:rgba(10,10,10,0.92);border:1px solid #FFB703;color:#FFB703;font-size:10px;font-weight:700;white-space:nowrap;">${pin.emoji || '📍'} ${pin.label}</div>
+              <div style="width:26px;height:26px;border-radius:50%;background:#FFB703;border:2px solid #fff;display:flex;align-items:center;justify-content:center;font-size:12px;">${pin.emoji || '📍'}</div>
+            </div>
+          `,
+          iconSize: [0, 0],
+          iconAnchor: [0, 0],
+        });
+        L.marker([pin.lat, pin.lng], { icon: pinIcon })
+          .bindPopup(`<div style="background:${popupBg};color:${popupText};padding:6px 10px;border-radius:8px;"><b>${pin.emoji || '📍'} ${pin.label}</b>${pin.userName ? `<div style="font-size:11px;color:${popupSub};">From ${pin.userName}</div>` : ''}</div>`)
+          .addTo(markersLayerRef.current);
+      });
+
     // 4. Group Members & Current User — smoothly update existing Leaflet markers by user_id
     const memberLayer = memberMarkersLayerRef.current;
     if (!memberLayer) return;
@@ -694,7 +737,12 @@ export default function OsmLiveMap({
       const displayName = m.isCurrentUser ? 'YOU' : (m.name || 'Member').split(' ')[0];
       const headingDeg = typeof m.headingDeg === 'number' && Number.isFinite(m.headingDeg) ? m.headingDeg : null;
       const markerOpacity = isMemberStale && !isMemberOffline ? 'opacity:0.45;' : '';
-      const badgeSuffix = isMemberStale && !isMemberOffline ? ' · Location Outdated' : '';
+      const isLeaderRole = m.role === 'Leader';
+      const speedKmh = typeof m.speedKmh === 'number' && Number.isFinite(m.speedKmh) ? Math.max(0, Math.round(m.speedKmh)) : 0;
+      const puckColor = m.isCurrentUser ? '#00E676' : (isLeaderRole ? '#FFB703' : style.hex);
+      const badgeSuffix = isMemberStale && !isMemberOffline
+        ? ' · Outdated'
+        : (speedKmh > 0 ? ` · ${speedKmh} km/h` : '');
 
       // Record travelled path trail (separate from planned OSRM route polyline)
       const trailLayer = memberTrailsLayerRef.current;
@@ -727,16 +775,17 @@ export default function OsmLiveMap({
         html: `
           <div style="position:relative;width:44px;height:44px;display:flex;align-items:center;justify-content:center;${markerOpacity}">
             ${headingDeg !== null && !isMemberOffline ? `
-              <div style="position:absolute;inset:0;transform:rotate(${headingDeg}deg);transition:transform 0.35s ease-out;pointer-events:none;display:flex;justify-content:center;">
-                <div style="width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:8px solid ${style.hex};margin-top:-2px;"></div>
+              <div style="position:absolute;inset:-2px;transform:rotate(${headingDeg}deg);transition:transform 0.35s ease-out;pointer-events:none;display:flex;justify-content:center;">
+                <div style="width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:9px solid ${puckColor};margin-top:-2px;"></div>
               </div>
             ` : ''}
             ${!isMemberOffline ? `
-              <div style="position:absolute;width:100%;height:100%;border-radius:50%;background:${style.hex};opacity:${isMemberStale ? 0.15 : 0.35};animation:pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;"></div>
-              <div style="width:28px;height:28px;border-radius:50%;background:${isLight ? '#FFFFFF' : '#0A0A0A'};border:2px ${isMemberStale ? 'dashed' : 'solid'} ${style.hex};color:${isLight ? '#0F172A' : '#ffffff'};font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center;box-shadow:0 0 12px ${style.hex};">
+              <div style="position:absolute;width:100%;height:100%;border-radius:50%;background:${puckColor};opacity:${isMemberStale ? 0.15 : 0.32};animation:pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;"></div>
+              <div style="width:30px;height:30px;border-radius:50%;background:${m.isCurrentUser ? '#00E676' : (isLight ? '#FFFFFF' : '#0B0F19')};border:2.5px ${isMemberStale ? 'dashed' : 'solid'} ${isLeaderRole ? '#FFB703' : puckColor};color:${m.isCurrentUser ? '#000000' : (isLight ? '#0F172A' : '#ffffff')};font-size:11px;font-weight:900;display:flex;align-items:center;justify-content:center;box-shadow:0 0 12px ${puckColor};">
                 ${initial}
               </div>
-              <div style="position:absolute;bottom:-14px;left:50%;transform:translateX(-50%);font-size:9px;font-weight:800;color:${isMemberStale ? '#F59E0B' : style.hex};background:${isLight ? '#FFFFFF' : '#0F172A'};padding:1px 4px;border-radius:3px;border:1px solid ${isMemberStale ? '#F59E0B' : style.hex};letter-spacing:0.02em;white-space:nowrap;box-shadow:0 1px 3px rgba(0,0,0,0.2);">
+              ${isLeaderRole ? `<div style="position:absolute;top:-6px;right:-2px;font-size:11px;">👑</div>` : ''}
+              <div style="position:absolute;bottom:-15px;left:50%;transform:translateX(-50%);font-size:9px;font-weight:800;color:${isMemberStale ? '#FFB703' : puckColor};background:${isLight ? '#FFFFFF' : '#0B0F19'};padding:1px 5px;border-radius:999px;border:1px solid ${isMemberStale ? '#FFB703' : puckColor};letter-spacing:0.02em;white-space:nowrap;box-shadow:0 1px 3px rgba(0,0,0,0.2);">
                 ${displayName}${badgeSuffix}
               </div>
             ` : `
@@ -826,7 +875,7 @@ export default function OsmLiveMap({
         memberMarkersRef.current.set(memberId, marker);
       }
     });
-  }, [L, effectiveMembers, group?.members, hasMeetup, meetupLat, meetupLng, meetupName, deviceLoc, hasDestination, destLat, destLng, destName, showStart, effectiveRouteAlts, alerts, isLight, waypoints, group?.waypoints, livePositions, nowMs, meetupCandidates, selectedMeetupId]);
+  }, [L, effectiveMembers, group?.members, hasMeetup, meetupLat, meetupLng, meetupName, deviceLoc, hasDestination, destLat, destLng, destName, showStart, effectiveRouteAlts, alerts, isLight, waypoints, group?.waypoints, livePositions, nowMs, meetupCandidates, selectedMeetupId, droppedPins]);
 
   // ── requestAnimationFrame LERP Marker Interpolation ──────────────────────
   useEffect(() => {
@@ -897,6 +946,12 @@ export default function OsmLiveMap({
     }
   }, [effectiveMembers, deviceLoc]);
 
+  useEffect(() => {
+    if (recenterTrigger && recenterTrigger > 0) {
+      handleLocateMe();
+    }
+  }, [recenterTrigger, handleLocateMe]);
+
   const handleFitGroup = useCallback(() => {
     if (!mapInstanceRef.current) return;
     const points: [number, number][] = [];
@@ -926,12 +981,18 @@ export default function OsmLiveMap({
   }, []);
 
   return (
-    <div className="relative w-full h-full min-h-[420px] rounded-2xl overflow-hidden border border-border bg-card">
+    <div
+      className={`relative w-full h-full overflow-hidden bg-card ${
+        hideBuiltInControls
+          ? 'min-h-full'
+          : 'min-h-[420px] rounded-2xl border border-border'
+      }`}
+    >
       {/* Leaflet map container */}
       <div ref={mapContainerRef} className="w-full h-full z-0" style={{ minHeight: '420px' }} />
 
       {/* ── OpenStreetMap Mode Info Pill ───────────────────────────────── */}
-      {showInfoBanner && (
+      {!hideBuiltInControls && showInfoBanner && (
         <div className="absolute top-3 left-3 z-[1000] flex items-center gap-2 bg-card/90 backdrop-blur-md px-3 py-1.5 rounded-full border border-border text-xs shadow-md transition-all text-foreground">
           <div className="w-2 h-2 rounded-full bg-sky-400 animate-pulse" />
           <span className="font-semibold text-foreground">OpenStreetMap Live</span>
@@ -968,6 +1029,7 @@ export default function OsmLiveMap({
       )}
 
       {/* ── Floating Map Controls ────────────────────────────────────────── */}
+      {!hideBuiltInControls && (
       <div className="absolute top-4 right-4 z-[1000] flex flex-col gap-2">
         <button
           type="button"
@@ -1024,6 +1086,7 @@ export default function OsmLiveMap({
           <RouteIcon className="w-4 h-4" />
         </button>
       </div>
+      )}
     </div>
   );
 }

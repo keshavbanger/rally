@@ -23,7 +23,18 @@ export interface ClientHeartbeatMessage {
   type: 'heartbeat' | 'PING';
 }
 
-export type ClientMessage = ClientLocationUpdateMessage | ClientHeartbeatMessage;
+export interface ClientQuickActionMessage {
+  type: 'quick_action';
+  data: {
+    action: 'fuel_stop' | 'hazard_flat' | 'quick_break' | 'drop_pin';
+    label?: string;
+    emoji?: string;
+    latitude?: number | null;
+    longitude?: number | null;
+  };
+}
+
+export type ClientMessage = ClientLocationUpdateMessage | ClientHeartbeatMessage | ClientQuickActionMessage;
 
 // ---- Server -> client -------------------------------------------------
 
@@ -164,6 +175,25 @@ export interface ServerRouteDeviationMessage {
   };
 }
 
+export interface ServerQuickActionMessage {
+  type: 'quick_action';
+  data: {
+    id: string;
+    user_id: string;
+    action: 'fuel_stop' | 'hazard_flat' | 'quick_break' | 'drop_pin' | string;
+    label: string;
+    emoji: string;
+    latitude?: number | null;
+    longitude?: number | null;
+    created_at: string;
+  };
+}
+
+export interface ServerQuickActionAckMessage {
+  type: 'quick_action_ack';
+  data: { accepted: boolean; action: string; created_at: string };
+}
+
 export interface ServerErrorMessage {
   type: 'error';
   data: { code: string; message: string };
@@ -256,6 +286,8 @@ export type ServerMessage =
   | ServerDestinationUpdatedMessage
   | ServerMeetupUpdatedMessage
   | ServerReadinessUpdatedMessage
+  | ServerQuickActionMessage
+  | ServerQuickActionAckMessage
   | ServerErrorMessage;
 
 export type ConnectionStatus = 'CONNECTING' | 'CONNECTED' | 'DISCONNECTED' | 'RECONNECTING' | 'ERROR';

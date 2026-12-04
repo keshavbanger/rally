@@ -1,13 +1,14 @@
 'use client';
 
 import React, { Component, useState, useEffect, useRef } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { motion, useDragControls, type PanInfo } from 'framer-motion';
 import {
-  Search, Map as MapIcon, Loader2, Navigation, AlertTriangle,
-  ArrowRight, Edit2, Check, Plus, X, GripVertical, ChevronDown, ChevronUp,
-  MapPin, Flag, Circle
+  Map as MapIcon, Loader2, Navigation, AlertTriangle,
+  ArrowRight, ArrowLeft, Check, Plus, X, ChevronDown, ChevronUp,
+  MapPin, Flag, Circle, LocateFixed, Layers,
 } from 'lucide-react';
-import Topbar from '@/components/dashboard/Topbar';
 import dynamic from 'next/dynamic';
 import RequireGroup from '@/components/dashboard/RequireGroup';
 import DestinationSuggestions from '@/components/dashboard/DestinationSuggestions';
@@ -211,6 +212,10 @@ export default function RoutePage() {
   const [meetupCandidates, setMeetupCandidates] = useState<MeetupCandidateRecommendation[]>([]);
   const [selectedMeetupId, setSelectedMeetupId] = useState<string | null>(null);
   const [confirmedMeetup, setConfirmedMeetup] = useState<{ name: string; lat: number; lng: number } | null>(null);
+  const [sheetSnap, setSheetSnap] = useState<'peek' | 'half' | 'full'>('half');
+  const [recenterTrigger, setRecenterTrigger] = useState(0);
+  const [layerMode, setLayerMode] = useState<'dark' | 'satellite'>('dark');
+  const dragControls = useDragControls();
 
   // Pre-fill confirmed meetup from group state so leader & members always see the assembly pin
   useEffect(() => {
@@ -482,68 +487,176 @@ export default function RoutePage() {
     );
   };
 
+  const sheetHeight = sheetSnap === 'peek' ? '120px' : sheetSnap === 'half' ? '48dvh' : '86dvh';
+  const fabBottomClass =
+    sheetSnap === 'peek'
+      ? 'bottom-[136px]'
+      : sheetSnap === 'half'
+        ? 'bottom-[calc(48dvh+14px)]'
+        : 'bottom-[calc(86dvh+12px)] opacity-0 pointer-events-none';
+
+  const handleSheetDragEnd = (_event: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
+    const { offset, velocity } = info;
+    if (velocity.y < -350 || offset.y < -60) {
+      setSheetSnap((s) => (s === 'peek' ? 'half' : 'full'));
+    } else if (velocity.y > 350 || offset.y > 60) {
+      setSheetSnap((s) => (s === 'full' ? 'half' : 'peek'));
+    }
+  };
+
   return (
     <RequireGroup>
       {(group) => (
-        <div className="min-h-screen flex flex-col bg-background pb-8">
-          <Topbar group={group} />
+        <div className="relative h-[100dvh] w-full overflow-hidden overscroll-none bg-black text-white">
+          {/* ── Layer 0: Full-Screen Edge-to-Edge LiveMap ────────────────── */}
+          <div className="fixed inset-0 w-full h-full z-0">
+            <CardErrorBoundary name="Live Map">
+              <LiveMap
+                group={group}
+                hideBuiltInControls
+                recenterTrigger={recenterTrigger}
+                layerMode={layerMode}
+                customDestination={primaryDest}
+                customMeetup={confirmedMeetup}
+                waypoints={waypoints.map((w, i) => ({ name: w.dest.name, lat: w.dest.latitude, lng: w.dest.longitude, order: i + 1 }))}
+                meetupCandidates={meetupCandidates}
+                selectedMeetupId={selectedMeetupId}
+                routeAlternatives={routeAlternatives.map((r) => ({
+                  id: r.id,
+                  coordinates: r.coordinates,
+                  selected: r.id === selectedRouteId,
+                }))}
+                onRouteSelect={(id) => {
+                  setSelectedRouteId(id);
+                  const chosen = routeAlternatives.find((r) => r.id === id);
+                  if (isLeader && group?.id && chosen && destination) {
+                    void groupService.savePlannedRoute(group.id, {
+                      destinationName: destination.name,
+                      latitude: destination.latitude,
+                      longitude: destination.longitude,
+                      coordinates: chosen.coordinates,
+                      distance: chosen.distance,
+                      duration: chosen.duration,
+                      waypoints: waypoints.map((w, i) => ({
+                        name: w.dest.name,
+                        lat: w.dest.latitude,
+                        lng: w.dest.longitude,
+                        order: i + 1,
+                      })),
+                    });
+                  }
+                }}
+              />
+            </CardErrorBoundary>
+          </div>
 
-          <div className="flex-1 max-w-6xl w-full mx-auto p-4 md:p-6 lg:p-8 flex flex-col gap-6">
-
-            {/* Header */}
-            <div className="flex items-start justify-between">
-              <div>
-                <h1 className="text-2xl font-semibold text-foreground">Route Planner</h1>
-                <p className="text-sm text-muted-foreground mt-1">Plan your RALLY journey with multiple stops</p>
+          {/* ── Layer 10: Floating Top HUD Pill ──────────────────────────── */}
+          <header className="fixed top-0 left-0 right-0 z-10 pointer-events-none pt-[env(safe-area-inset-top)]">
+            <div className="pointer-events-auto backdrop-blur-md bg-black/75 border border-white/10 rounded-full px-3 sm:px-4 py-2 mx-3 sm:mx-4 mt-3 flex items-center justify-between gap-2 shadow-2xl min-w-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <Link
+                  href="/dashboard"
+                  aria-label="Back to Live Map"
+                  className="min-w-[44px] min-h-[44px] -ml-1 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0 transition-colors"
+                >
+                  <ArrowLeft className="w-5 h-5 text-white" />
+                </Link>
+                <div className="min-w-0">
+                  <h1 className="text-xs sm:text-sm font-extrabold tracking-tight text-white truncate">
+                    Route &amp; Meetup Planner
+                  </h1>
+                  <p className="text-[11px] text-zinc-400 truncate">
+                    {group.name}
+                  </p>
+                </div>
               </div>
-              <div className="px-3 py-1.5 rounded-full bg-card border border-border">
+              <div className="px-3 py-1.5 rounded-full bg-[#0B0F19] border border-white/15 shrink-0">
                 {renderStatus()}
               </div>
             </div>
+          </header>
 
-            <div className="grid lg:grid-cols-[1fr_380px] gap-6 flex-1 items-start">
+          {/* ── Layer 20: Floating Map Controls ──────────────────────────── */}
+          <div className={`fixed right-4 z-20 flex flex-col gap-2.5 transition-all duration-300 ${fabBottomClass}`}>
+            <button
+              type="button"
+              onClick={() => setRecenterTrigger((n) => n + 1)}
+              aria-label="Recenter GPS"
+              className="w-12 h-12 rounded-full bg-zinc-900/90 hover:bg-zinc-800 text-white border border-white/15 shadow-xl flex items-center justify-center active:scale-95 transition-transform"
+            >
+              <LocateFixed className="w-5 h-5 text-[#00E676]" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setLayerMode((m) => (m === 'dark' ? 'satellite' : 'dark'))}
+              aria-label="Toggle map layer"
+              className={`w-12 h-12 rounded-full border shadow-xl flex items-center justify-center active:scale-95 transition-all ${
+                layerMode === 'satellite'
+                  ? 'bg-[#00B4D8] text-black border-white'
+                  : 'bg-zinc-900/90 hover:bg-zinc-800 text-white border-white/15'
+              }`}
+            >
+              <Layers className="w-5 h-5" />
+            </button>
+          </div>
 
-              {/* Map Column */}
-              <div className="h-[50vh] lg:h-[70vh] min-h-[400px] w-full rounded-2xl overflow-hidden border border-border bg-card">
-                <CardErrorBoundary name="Live Map">
-                  <LiveMap
-                    group={group}
-                    customDestination={primaryDest}
-                    customMeetup={confirmedMeetup}
-                    waypoints={waypoints.map((w, i) => ({ name: w.dest.name, lat: w.dest.latitude, lng: w.dest.longitude, order: i + 1 }))}
-                    meetupCandidates={meetupCandidates}
-                    selectedMeetupId={selectedMeetupId}
-                    routeAlternatives={routeAlternatives.map((r) => ({
-                      id: r.id,
-                      coordinates: r.coordinates,
-                      selected: r.id === selectedRouteId,
-                    }))}
-                    onRouteSelect={(id) => {
-                      setSelectedRouteId(id);
-                      const chosen = routeAlternatives.find((r) => r.id === id);
-                      if (isLeader && group?.id && chosen && destination) {
-                        void groupService.savePlannedRoute(group.id, {
-                          destinationName: destination.name,
-                          latitude: destination.latitude,
-                          longitude: destination.longitude,
-                          coordinates: chosen.coordinates,
-                          distance: chosen.distance,
-                          duration: chosen.duration,
-                          waypoints: waypoints.map((w, i) => ({
-                            name: w.dest.name,
-                            lat: w.dest.latitude,
-                            lng: w.dest.longitude,
-                            order: i + 1,
-                          })),
-                        });
-                      }
-                    }}
-                  />
-                </CardErrorBoundary>
+          {/* ── Layer 30: Interactive Swipeable Bottom Sheet ──────────────── */}
+          <motion.section
+            aria-label="Route planning drawer"
+            initial={false}
+            animate={{ height: sheetHeight }}
+            transition={{ type: 'spring', damping: 32, stiffness: 320 }}
+            drag="y"
+            dragControls={dragControls}
+            dragListener={false}
+            dragConstraints={{ top: 0, bottom: 0 }}
+            dragElastic={0.12}
+            onDragEnd={handleSheetDragEnd}
+            className="fixed bottom-0 left-0 right-0 z-30 flex flex-col rounded-t-3xl border-t border-white/10 bg-[#0B0F19]/95 backdrop-blur-xl shadow-2xl text-white overflow-hidden pb-[env(safe-area-inset-bottom)]"
+          >
+            {/* Drag Handle & Sheet Mode Tabs */}
+            <div
+              onPointerDown={(e) => dragControls.start(e)}
+              className="shrink-0 pt-2 pb-2 px-4 cursor-grab active:cursor-grabbing touch-none select-none border-b border-white/10"
+            >
+              <div className="w-12 h-1.5 bg-zinc-600 rounded-full mx-auto mb-2" />
+              <div className="flex items-center justify-between gap-2 min-w-0">
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold tracking-tight text-white truncate">
+                    {confirmedMeetup?.name
+                      ? `📍 Stage 1: ${confirmedMeetup.name}`
+                      : destination?.name
+                        ? `🏁 Stage 2: ${destination.name}`
+                        : 'Set Assembly Meetup & Destination'}
+                  </p>
+                  {confirmedMeetup?.name && destination?.name && (
+                    <p className="text-[11px] text-[#00B4D8] truncate font-semibold">
+                      🏁 → {destination.name}
+                    </p>
+                  )}
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  {(['peek', 'half', 'full'] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => setSheetSnap(mode)}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold capitalize min-h-[32px] transition-colors ${
+                        sheetSnap === mode
+                          ? 'bg-[#00B4D8] text-black'
+                          : 'bg-white/5 text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      {mode}
+                    </button>
+                  ))}
+                </div>
               </div>
+            </div>
 
-              {/* Controls Column */}
-              <div className="flex flex-col gap-4 max-h-[70vh] lg:overflow-y-auto no-scrollbar">
+            {/* Scrollable Planner Controls */}
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 space-y-4">
+              <div className="max-w-3xl mx-auto flex flex-col gap-4">
 
                 {/* Location error */}
                 {locError && !deviceLoc && (
@@ -889,17 +1002,17 @@ export default function RoutePage() {
                     <div className="flex gap-3 pt-2">
                       <button
                         onClick={handleReset}
-                        className="px-4 py-3.5 rounded-xl border border-border text-foreground text-sm font-semibold hover:bg-white/5 transition-colors"
+                        className="min-h-[48px] px-4 py-3.5 rounded-2xl border border-white/15 text-white text-sm font-bold hover:bg-white/5 transition-colors"
                       >
                         Change
                       </button>
                       <button
                         onClick={handleStartTrip}
                         disabled={!selectedRouteId || !isLeader}
-                        className="flex-1 py-3.5 rounded-xl bg-rally-blue text-background text-sm font-bold hover:opacity-90 transition-opacity disabled:opacity-50 flex items-center justify-center gap-2"
+                        className="min-h-[48px] flex-1 py-3.5 rounded-2xl bg-[#19BFFF] text-black text-sm font-extrabold tracking-tight hover:opacity-90 transition-opacity disabled:opacity-50 flex items-center justify-center gap-2"
                       >
                         {isLeader ? (
-                          <>Start Trip <ArrowRight className="w-4 h-4" /></>
+                          <>Start Convoy Trip <ArrowRight className="w-4 h-4" /></>
                         ) : (
                           'Leader Only'
                         )}
@@ -910,8 +1023,7 @@ export default function RoutePage() {
 
               </div>
             </div>
-
-          </div>
+          </motion.section>
         </div>
       )}
     </RequireGroup>

@@ -158,6 +158,63 @@ def _persist_location_with_factory(
         db.close()
 
 
+_ALLOWED_QUICK_ACTIONS = {
+    "fuel_stop": ("Need Fuel Stop", "⛽"),
+    "hazard_flat": ("Hazard / Flat Tyre", "⚠️"),
+    "quick_break": ("Quick Break (5m)", "☕"),
+    "drop_pin": ("Drop Pin", "📍"),
+}
+
+
+async def _handle_quick_action(
+    *,
+    envelope: ClientEnvelope,
+    redis: Optional[Redis],
+    ctx: TripConnectionContext,
+    scope_id: str,
+) -> dict:
+    import math
+    payload = envelope.data or {}
+    action = str(payload.get("action") or "").strip().lower()
+    if action not in _ALLOWED_QUICK_ACTIONS:
+        return build_error(ErrorCode.INVALID_MESSAGE, "Unsupported quick_action type.")
+    default_label, default_emoji = _ALLOWED_QUICK_ACTIONS[action]
+    label = str(payload.get("label") or default_label)[:80]
+    emoji = str(payload.get("emoji") or default_emoji)[:8]
+
+    lat = payload.get("latitude")
+    lng = payload.get("longitude")
+    try:
+        flat = float(lat) if lat is not None else None
+        flng = float(lng) if lng is not None else None
+        if flat is not None and (not math.isfinite(flat) or not (-90.0 <= flat <= 90.0)):
+            flat = None
+        if flng is not None and (not math.isfinite(flng) or not (-180.0 <= flng <= 180.0)):
+            flng = None
+    except (TypeError, ValueError):
+        flat, flng = None, None
+
+    created_at = datetime.now(timezone.utc).isoformat()
+    event = {
+        "type": "quick_action",
+        "data": {
+            "id": f"qa-{ctx.user_id}-{int(time.time() * 1000)}",
+            "user_id": str(ctx.user_id),
+            "action": action,
+            "label": label,
+            "emoji": emoji,
+            "latitude": flat,
+            "longitude": flng,
+            "created_at": created_at,
+        },
+    }
+    try:
+        await publish_event(redis, scope_id, event, exclude_user_id=str(ctx.user_id))
+    except Exception:
+        logger.warning("Failed to broadcast quick_action for scope %s", scope_id)
+    return {"type": "quick_action_ack", "data": {"accepted": True, "action": action, "created_at": created_at}}
+
+
 async def handle_client_message(
     *,
     raw: str,
@@ -217,6 +274,9 @@ async def handle_client_message(
         return await _handle_location_update(
             envelope, db, redis, ctx, rate_limiter, trip_active, db_factory=db_factory
         )
+
+    if envelope.type == "quick_action":
+        return await _handle_quick_action(envelope=envelope, redis=redis, ctx=ctx, scope_id=str(ctx.trip_id))
 
     return build_error(ErrorCode.INVALID_MESSAGE, f"Unknown message type: {envelope.type!r}")
 
@@ -488,6 +548,9 @@ async def handle_group_client_message(
             logger.exception("Group live state update / broadcast failed for group %s", ctx.group_id)
 
         return build_location_ack(recorded_at=recorded_at_iso, accepted=True)
+
+    if envelope.type == "quick_action":
+        return await _handle_quick_action(envelope=envelope, redis=redis, ctx=ctx, scope_id=scope_id)
 
     return build_error(ErrorCode.INVALID_MESSAGE, f"Unknown message type: {envelope.type!r}")
 

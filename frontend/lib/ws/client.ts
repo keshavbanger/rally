@@ -135,6 +135,16 @@ export class TripSocket {
     this.send({ type: 'location_update', data });
   }
 
+  sendQuickAction(data: {
+    action: 'fuel_stop' | 'hazard_flat' | 'quick_break' | 'drop_pin';
+    label?: string;
+    emoji?: string;
+    latitude?: number | null;
+    longitude?: number | null;
+  }): void {
+    this.send({ type: 'quick_action', data });
+  }
+
   private send(message: ClientMessage): void {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(message));
