@@ -1,62 +1,97 @@
 'use client';
 
-import { Gauge } from 'lucide-react';
+import { Crown, Navigation } from 'lucide-react';
 import type { Member } from '@/lib/mock/types';
-import { STATUS_STYLE } from './status';
 
-export default function MemberCard({ member, onClick }: { member: Member; onClick: () => void }) {
-  const style = STATUS_STYLE[member?.status] ?? STATUS_STYLE.safe;
-  const displayName = member?.name || 'Rally Member';
-  const initial = displayName.charAt(0).toUpperCase();
-  const distanceM = typeof member?.distanceFromGroupM === 'number' ? member.distanceFromGroupM : 0;
-  const speedKmh = typeof member?.speedKmh === 'number' ? member.speedKmh : 0;
+interface MemberCardProps {
+  member: Member;
+  onClick: () => void;
+}
+
+export default function MemberCard({ member, onClick }: MemberCardProps) {
+  const isArrived = member.arrivalStatus === 'ARRIVED';
+  const initials = member.name
+    .split(' ')
+    .map((p) => p[0])
+    .filter(Boolean)
+    .slice(0, 2)
+    .join('')
+    .toUpperCase() || '?';
+
+  const distanceLabel =
+    member.distanceFromGroupM != null && member.distanceFromGroupM > 0
+      ? member.distanceFromGroupM >= 1000
+        ? `${(member.distanceFromGroupM / 1000).toFixed(1)} km away`
+        : `${Math.round(member.distanceFromGroupM)} m away`
+      : 'With convoy';
 
   return (
     <button
+      type="button"
       onClick={onClick}
-      className="w-full text-left rounded-2xl border border-border bg-card p-4 hover:border-rally-blue/40 transition-colors"
+      className="w-full text-left bg-[#121215] hover:bg-[#18181b] border border-white/[0.08] rounded-2xl p-4 flex items-center justify-between gap-3 transition-colors"
     >
-      <div className="flex items-start justify-between mb-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="relative shrink-0">
-            <div className="w-11 h-11 rounded-full bg-rally-blue/15 border border-rally-blue/30 text-rally-blue font-bold flex items-center justify-center text-sm">
-              {initial}
-            </div>
-            <span
-              className={`absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border-2 border-card ${
-                member?.online ? 'bg-emerald-400' : 'bg-slate-500'
-              }`}
-            />
+      {/* Left: Avatar + Name + Role/Status */}
+      <div className="flex items-center gap-3 min-w-0 flex-1">
+        <div className="relative w-10 h-10 rounded-full bg-[#18181b] border border-white/[0.08] flex items-center justify-center shrink-0 text-xs font-semibold text-white">
+          {member.role === 'Leader' ? (
+            <Crown className="w-4 h-4 text-[#F59E0B]" />
+          ) : (
+            <span>{initials}</span>
+          )}
+          <span
+            className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[#121215] ${
+              member.online ? 'bg-[#10B981]' : 'bg-zinc-600'
+            }`}
+          />
+        </div>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-sm font-semibold text-white truncate">
+              {member.name}
+            </span>
+            {member.isCurrentUser && (
+              <span className="text-[11px] font-medium text-zinc-400 shrink-0">
+                (You)
+              </span>
+            )}
+            {member.role === 'Leader' && (
+              <span className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[10px] font-medium text-zinc-300 shrink-0">
+                Leader
+              </span>
+            )}
           </div>
-          <div className="min-w-0">
-            <p className="text-sm font-semibold text-foreground truncate">{displayName}</p>
+          <div className="flex items-center gap-2 text-xs text-zinc-400 mt-0.5 truncate">
+            <span className="inline-flex items-center gap-1">
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  member.online ? 'bg-[#10B981]' : 'bg-zinc-600'
+                }`}
+              />
+              {member.online ? 'Online' : member.locationAgeLabel || 'Offline'}
+            </span>
+            <span className="text-zinc-600">·</span>
+            <span className="truncate">{distanceLabel}</span>
           </div>
         </div>
-        <span className={`text-[11px] font-semibold px-2 py-1 rounded-full border ${style.bg} ${style.border} ${style.text} shrink-0`}>
-          {style.label}
-        </span>
       </div>
 
-      <div className="flex items-center justify-between text-xs text-muted-foreground pt-3 border-t border-border">
-        {member?.online ? (
-          <>
-            <span className="flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" /> Online
-            </span>
-            <span className="flex items-center gap-1">
-              <Gauge className="w-3.5 h-3.5" /> {member?.locationSharing ? `${speedKmh} km/h` : 'Location Inactive'}
-            </span>
-            <span>{distanceM === 0 ? 'Group center' : `${distanceM}m behind`}</span>
-          </>
-        ) : (
-          <>
-            <span className="flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-slate-500" /> Offline
-            </span>
-            <span>Last seen {member?.lastSeen ?? 'Recently'}</span>
-            <span>Connectivity issue</span>
-          </>
-        )}
+      {/* Right: Speed Chip & Arrival Status */}
+      <div className="flex flex-col items-end gap-1.5 shrink-0">
+        <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-black/50 border border-white/[0.06] text-xs font-mono tabular-nums text-white">
+          <Navigation className="w-3 h-3 text-zinc-400" />
+          <span>{member.speedKmh ?? 0} km/h</span>
+        </div>
+        <span
+          className={`text-[11px] font-medium px-2 py-0.5 rounded-md border ${
+            isArrived
+              ? 'bg-[#10B981]/10 border-[#10B981]/30 text-[#10B981]'
+              : 'bg-[#18181b] border-white/[0.08] text-zinc-400'
+          }`}
+        >
+          {isArrived ? 'Ready' : 'En Route'}
+        </span>
       </div>
     </button>
   );

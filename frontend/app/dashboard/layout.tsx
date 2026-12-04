@@ -4,7 +4,6 @@ import { useEffect } from 'react';
 import { usePathname } from 'next/navigation';
 import Sidebar from '@/components/dashboard/Sidebar';
 import BottomNav from '@/components/dashboard/BottomNav';
-import SosButton from '@/components/dashboard/SosButton';
 import RequireAuth from '@/components/dashboard/RequireAuth';
 import { useGroup } from '@/hooks/useGroup';
 import { locationStore } from '@/lib/geo/locationStore';
@@ -27,23 +26,24 @@ function DashboardLocationLifecycle() {
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const isTacticalCanvas = pathname === '/dashboard' || pathname === '/dashboard/route';
+  const isMapCanvas = pathname === '/dashboard' || pathname === '/dashboard/route';
 
   return (
     <RequireAuth>
       <DashboardLocationLifecycle />
-      {isTacticalCanvas ? (
-        <div className="h-[100dvh] w-full overflow-hidden overscroll-none bg-black relative">
+      <div className="min-h-[100dvh] bg-black text-white flex flex-col md:flex-row">
+        <Sidebar />
+        <main
+          className={`flex-1 min-w-0 relative bg-black ${
+            isMapCanvas
+              ? 'h-[100dvh] overflow-hidden overscroll-none'
+              : 'pb-24 md:pb-8 overflow-x-hidden'
+          }`}
+        >
           {children}
-        </div>
-      ) : (
-        <div className="min-h-[100dvh] bg-background flex">
-          <Sidebar />
-          <div className="flex-1 min-w-0 pb-16 md:pb-0">{children}</div>
-          <SosButton />
-          <BottomNav />
-        </div>
-      )}
+        </main>
+        <BottomNav />
+      </div>
     </RequireAuth>
   );
 }

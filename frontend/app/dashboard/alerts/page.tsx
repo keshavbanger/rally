@@ -2,53 +2,88 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ShieldCheck, Check, MapPin, X, AlertTriangle, AlertCircle, Info, BellRing, Navigation } from 'lucide-react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  BellRing,
+  Check,
+  Info,
+  MapPin,
+  ShieldCheck,
+  Siren,
+  X,
+} from 'lucide-react';
 import RequireGroup from '@/components/dashboard/RequireGroup';
-import Topbar from '@/components/dashboard/Topbar';
+import { useGroup } from '@/hooks/useGroup';
 import { groupService } from '@/lib/group/groupService';
 import type { AlertItem, Group } from '@/lib/mock/types';
 
-// Helper to get relative time
 function timeAgo(dateInput: string | number) {
   const date = new Date(dateInput);
-  const seconds = Math.floor((new Date().getTime() - date.getTime()) / 1000);
-
-  if (seconds < 60) return 'just now';
+  const seconds = Math.floor((Date.now() - date.getTime()) / 1000);
+  if (seconds < 60) return 'Just now';
   const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 60) return `${minutes}m ago`;
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} hr ago`;
+  if (hours < 24) return `${hours}h ago`;
   const days = Math.floor(hours / 24);
-  return `${days} days ago`;
+  return `${days}d ago`;
 }
 
-// Severity mapping
-const SEVERITY_CONFIG = {
-  info: { label: '🟢 INFO', icon: Info, colorClass: 'text-emerald-400', bgClass: 'bg-emerald-400/10' },
-  warning: { label: '🟡 WARNING', icon: AlertTriangle, colorClass: 'text-amber-400', bgClass: 'bg-amber-400/10' },
-  high: { label: '🟠 HIGH', icon: AlertCircle, colorClass: 'text-orange-500', bgClass: 'bg-orange-500/10' },
-  critical: { label: '🔴 CRITICAL', icon: BellRing, colorClass: 'text-red-500', bgClass: 'bg-red-500/10' },
-};
+const SEVERITY_STYLE = {
+  info: {
+    label: 'Info',
+    icon: Info,
+    cardClass: 'bg-[#121215] border border-white/[0.08]',
+    badgeClass: 'bg-white/[0.06] text-zinc-300 border-white/[0.08]',
+    iconClass: 'text-zinc-400',
+  },
+  warning: {
+    label: 'Warning',
+    icon: AlertTriangle,
+    cardClass: 'bg-amber-950/20 border border-white/[0.08] border-l-4 border-l-[#F59E0B]',
+    badgeClass: 'bg-[#F59E0B]/10 text-[#F59E0B] border-[#F59E0B]/30',
+    iconClass: 'text-[#F59E0B]',
+  },
+  high: {
+    label: 'Alert',
+    icon: AlertCircle,
+    cardClass: 'bg-amber-950/20 border border-white/[0.08] border-l-4 border-l-[#F59E0B]',
+    badgeClass: 'bg-[#F59E0B]/10 text-[#F59E0B] border-[#F59E0B]/30',
+    iconClass: 'text-[#F59E0B]',
+  },
+  critical: {
+    label: 'Critical',
+    icon: BellRing,
+    cardClass: 'bg-red-950/20 border border-white/[0.08] border-l-4 border-l-[#EF4444]',
+    badgeClass: 'bg-[#EF4444]/15 text-[#EF4444] border-[#EF4444]/30',
+    iconClass: 'text-[#EF4444]',
+  },
+} as const;
 
 function AlertsContent({ group }: { group: Group }) {
   const router = useRouter();
+  const { service } = useGroup();
   const [filter, setFilter] = useState<'all' | 'unread' | 'active' | 'resolved'>('all');
   const [selectedAlert, setSelectedAlert] = useState<AlertItem | null>(null);
 
   const alerts = group.alerts || [];
-  
-  const totalCount = alerts.length;
-  const unreadCount = alerts.filter(a => !a.isRead).length;
-  const activeCount = alerts.filter(a => a.status === 'active').length;
+  const activeSOS = group.activeSOS || [];
+  const unreadCount = alerts.filter((a) => !a.isRead).length;
+  const me = group.members.find((m) => m.isCurrentUser);
 
   const filteredAlerts = alerts
-    .filter(a => {
+    .filter((a) => {
       if (filter === 'unread') return !a.isRead;
       if (filter === 'active') return a.status === 'active';
       if (filter === 'resolved') return a.status === 'resolved';
       return true;
     })
-    .sort((a, b) => new Date(b.time || b.createdAt || 0).getTime() - new Date(a.time || a.createdAt || 0).getTime());
+    .sort(
+      (a, b) =>
+        new Date(b.time || b.createdAt || 0).getTime() -
+        new Date(a.time || a.createdAt || 0).getTime()
+    );
 
   const handleMarkAllRead = () => {
     groupService.markAllAlertsAsRead();
@@ -61,212 +96,239 @@ function AlertsContent({ group }: { group: Group }) {
     }
   };
 
-  const handleViewOnMap = () => {
-    // Navigate to Live Trip
-    // In a real app we'd pass a query parameter to center map: e.g. /dashboard/trip?lat=X&lng=Y
-    router.push('/dashboard/trip');
-  };
-
   return (
-    <div className="min-h-screen flex flex-col bg-background relative">
-      <Topbar group={group} />
-
-      <div className="flex-1 p-4 md:p-6 lg:p-8 space-y-6 max-w-4xl mx-auto w-full">
-        {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-semibold text-foreground">Alerts</h1>
-            <p className="text-sm text-muted-foreground mt-1">Stay informed about your RALLY</p>
+    <div className="min-h-full bg-black text-white">
+      {/* Header */}
+      <header className="sticky top-0 z-20 bg-black/85 backdrop-blur-xl border-b border-white/[0.08]">
+        <div className="max-w-3xl mx-auto px-4 md:px-6 py-4 flex items-center justify-between gap-3 flex-wrap">
+          <div className="min-w-0">
+            <h1 className="text-lg md:text-xl font-semibold text-white">
+              Convoy Alerts &amp; Safety
+            </h1>
+            <p className="text-xs text-zinc-400 mt-0.5 truncate">
+              {unreadCount > 0 ? `${unreadCount} unread notifications` : 'All notifications read'}
+            </p>
           </div>
+
           {unreadCount > 0 && (
             <button
+              type="button"
               onClick={handleMarkAllRead}
-              className="px-4 py-2.5 rounded-lg bg-muted/60 border border-border text-foreground text-sm font-semibold hover:bg-muted transition-colors shrink-0"
+              className="h-9 px-3.5 rounded-full bg-[#121215] hover:bg-[#18181b] border border-white/[0.08] text-xs font-semibold text-white flex items-center gap-1.5 transition-colors shrink-0"
             >
-              Mark all as read
+              <Check className="w-3.5 h-3.5 text-[#10B981]" />
+              <span>Mark All Read</span>
             </button>
           )}
         </div>
+      </header>
 
-        {/* Summary Cards */}
-        <div className="grid grid-cols-3 gap-3">
-          <div className="rounded-xl border border-border bg-card p-4 text-center sm:text-left sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between">
-            <span className="text-[10px] sm:text-xs font-bold text-muted-foreground/80 tracking-wider uppercase mb-1 sm:mb-0">All</span>
-            <span className="text-2xl font-bold text-foreground">{totalCount}</span>
+      <div className="max-w-3xl mx-auto px-4 md:px-6 py-5 space-y-5">
+        {/* Active SOS Incidents */}
+        {activeSOS.length > 0 && (
+          <div className="space-y-2.5">
+            {activeSOS.map((sos) => {
+              const isOwnSOS = Boolean(sos.user_id && sos.user_id === me?.id);
+              const senderMember = group.members.find((m) => m.id === sos.user_id);
+              const senderName = senderMember?.name || 'Convoy Rider';
+              return (
+                <div
+                  key={sos.id}
+                  className="bg-red-950/20 border border-white/[0.08] border-l-4 border-l-[#EF4444] rounded-2xl p-4 space-y-3"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <Siren className="w-5 h-5 text-[#EF4444] shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-semibold text-white">
+                            Emergency SOS · {senderName}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#EF4444]/15 border border-[#EF4444]/30 text-[#EF4444]">
+                            ACTIVE
+                          </span>
+                        </div>
+                        <p className="text-xs text-zinc-300 mt-1">
+                          {sos.message || 'Emergency assistance requested by rider.'}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => router.push('/dashboard')}
+                      className="px-3 py-1.5 rounded-xl bg-white text-black text-xs font-semibold hover:bg-zinc-200 transition-colors"
+                    >
+                      View on Map
+                    </button>
+                    {!isOwnSOS && (
+                      <button
+                        type="button"
+                        onClick={() => (service as any).acknowledgeSOS?.(sos.id)}
+                        className="px-3 py-1.5 rounded-xl bg-[#18181b] border border-white/[0.08] text-xs font-semibold text-white hover:bg-zinc-800 transition-colors"
+                      >
+                        Acknowledge
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        isOwnSOS
+                          ? (service as any).cancelSOS?.(sos.id)
+                          : (service as any).resolveSOS?.(sos.id)
+                      }
+                      className="px-3 py-1.5 rounded-xl bg-[#EF4444] text-white text-xs font-semibold hover:bg-red-500 transition-colors"
+                    >
+                      {isOwnSOS ? 'Cancel SOS' : 'Mark Resolved'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
-          <div className="rounded-xl border border-border bg-card p-4 text-center sm:text-left sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between">
-            <span className="text-[10px] sm:text-xs font-bold text-muted-foreground/80 tracking-wider uppercase mb-1 sm:mb-0">Unread</span>
-            <span className={`text-2xl font-bold ${unreadCount > 0 ? 'text-rally-blue' : 'text-foreground'}`}>{unreadCount}</span>
-          </div>
-          <div className="rounded-xl border border-border bg-card p-4 text-center sm:text-left sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between">
-            <span className="text-[10px] sm:text-xs font-bold text-muted-foreground/80 tracking-wider uppercase mb-1 sm:mb-0">Active</span>
-            <span className={`text-2xl font-bold ${activeCount > 0 ? 'text-amber-400' : 'text-foreground'}`}>{activeCount}</span>
-          </div>
-        </div>
+        )}
 
-        {/* Filters */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 hide-scrollbar">
-          {(['all', 'unread', 'active', 'resolved'] as const).map(f => (
+        {/* Filter Bar */}
+        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+          {(['all', 'unread', 'active', 'resolved'] as const).map((tab) => (
             <button
-              key={f}
-              onClick={() => setFilter(f)}
-              className={`px-4 py-2 rounded-full text-sm font-semibold capitalize shrink-0 transition-colors ${
-                filter === f
-                  ? 'bg-rally-blue text-white'
-                  : 'bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground'
+              key={tab}
+              type="button"
+              onClick={() => setFilter(tab)}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold capitalize whitespace-nowrap transition-colors ${
+                filter === tab
+                  ? 'bg-white text-black'
+                  : 'bg-[#121215] border border-white/[0.08] text-zinc-400 hover:text-white'
               }`}
             >
-              {f}
+              {tab}
             </button>
           ))}
         </div>
 
-        {/* Alert List */}
-        <div className="space-y-3">
-          <p className="text-[10px] font-bold text-muted-foreground/60 tracking-[0.15em] uppercase px-2">Alerts</p>
-          
-          {totalCount === 0 ? (
-            <div className="flex flex-col items-center justify-center p-12 text-center border border-border rounded-2xl bg-card">
-              <div className="w-16 h-16 rounded-full bg-emerald-400/10 border border-emerald-400/30 flex items-center justify-center text-emerald-400 mb-6">
-                <ShieldCheck className="w-8 h-8" />
-              </div>
-              <h2 className="text-xl font-bold text-foreground mb-2">You&apos;re all clear</h2>
-              <p className="text-muted-foreground text-sm max-w-xs mx-auto">
-                No active alerts for your RALLY. Your group is ready to travel.
-              </p>
+        {/* Timeline Cards */}
+        {filteredAlerts.length === 0 ? (
+          <div className="bg-[#121215] border border-white/[0.08] rounded-2xl p-8 text-center space-y-2">
+            <div className="w-11 h-11 rounded-full bg-[#10B981]/10 border border-[#10B981]/30 flex items-center justify-center mx-auto">
+              <ShieldCheck className="w-5 h-5 text-[#10B981]" />
             </div>
-          ) : filteredAlerts.length === 0 ? (
-            <div className="text-center p-8 border border-border rounded-2xl bg-card text-muted-foreground">
-              <p className="text-sm font-medium">No alerts match the current filter.</p>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-3">
-              {filteredAlerts.map(alert => {
-                const isUnread = !alert.isRead;
-                const config = SEVERITY_CONFIG[alert.severity as keyof typeof SEVERITY_CONFIG] || SEVERITY_CONFIG.info;
-                
-                return (
-                  <div
-                    key={alert.id}
-                    className={`relative p-5 rounded-2xl border transition-colors bg-card ${
-                      isUnread ? 'border-rally-blue/40 bg-rally-blue/5' : 'border-border hover:border-border/80'
-                    }`}
-                  >
-                    {isUnread && (
-                      <span className="absolute top-5 left-3 w-2 h-2 rounded-full bg-rally-blue animate-pulse" />
-                    )}
-                    <div className={`pl-3`}>
-                      <div className="flex items-start justify-between gap-4 mb-2">
-                        <div>
-                          <p className={`text-xs font-bold ${config.colorClass} tracking-wide`}>
-                            {config.label} {alert.status === 'resolved' && '· ✓ RESOLVED'}
-                          </p>
-                          <h3 className={`text-base font-semibold mt-1 text-foreground ${isUnread ? 'font-bold' : ''}`}>
+            <p className="text-sm font-semibold text-white">
+              All convoy members are on route and safe.
+            </p>
+            <p className="text-xs text-zinc-400">
+              {filter === 'all'
+                ? 'Safety incidents, route deviations, and SOS alerts will appear here.'
+                : `No ${filter} alerts right now.`}
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {filteredAlerts.map((alert) => {
+              const cfg =
+                SEVERITY_STYLE[alert.severity as keyof typeof SEVERITY_STYLE] ||
+                SEVERITY_STYLE.info;
+              const Icon = cfg.icon;
+              const isUnread = !alert.isRead;
+
+              return (
+                <button
+                  key={alert.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedAlert(alert);
+                    if (isUnread) handleMarkAsRead(alert.id);
+                  }}
+                  className={`w-full text-left rounded-2xl p-4 transition-colors hover:brightness-110 ${cfg.cardClass}`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-3 min-w-0 flex-1">
+                      <Icon className={`w-4 h-4 shrink-0 mt-0.5 ${cfg.iconClass}`} />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-semibold text-white truncate">
                             {alert.message}
-                          </h3>
-                        </div>
-                        <button
-                          onClick={() => setSelectedAlert(alert)}
-                          className="px-3 py-1.5 rounded-lg bg-muted/60 border border-border text-xs font-semibold hover:bg-muted transition-colors shrink-0"
-                        >
-                          View
-                        </button>
-                      </div>
-                      <p className="text-sm text-muted-foreground line-clamp-2">
-                        {alert.detail}
-                      </p>
-                      <div className="flex items-center gap-3 mt-4 text-xs font-medium text-muted-foreground">
-                        {alert.memberName && (
-                          <span className="flex items-center gap-1.5 text-foreground">
-                            {alert.memberName}
                           </span>
-                        )}
-                        {alert.memberName && <span>·</span>}
-                        <span>{timeAgo(alert.time || alert.createdAt || Date.now())}</span>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Alert Details Modal */}
-      {selectedAlert && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-          <div className="bg-card border border-border rounded-2xl w-full max-w-md shadow-xl relative animate-in fade-in zoom-in-95 duration-200 flex flex-col max-h-[90vh]">
-            
-            <div className="flex items-center justify-between p-4 border-b border-border">
-              <h3 className="text-lg font-bold text-foreground">Alert Details</h3>
-              <button
-                onClick={() => setSelectedAlert(null)}
-                className="p-2 -mr-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="p-6 overflow-y-auto space-y-6">
-              {(() => {
-                const config = SEVERITY_CONFIG[selectedAlert.severity as keyof typeof SEVERITY_CONFIG] || SEVERITY_CONFIG.info;
-                return (
-                  <>
-                    <div>
-                      <p className={`text-sm font-bold ${config.colorClass} tracking-wide mb-2`}>
-                        {config.label}
-                      </p>
-                      <h4 className="text-xl font-bold text-foreground">{selectedAlert.message}</h4>
-                    </div>
-
-                    {selectedAlert.memberName && (
-                      <div>
-                        <p className="text-[10px] font-bold text-muted-foreground/60 tracking-[0.15em] uppercase mb-1">Member</p>
-                        <p className="text-base font-medium text-foreground">{selectedAlert.memberName}</p>
-                      </div>
-                    )}
-
-                    <div>
-                      <p className="text-[10px] font-bold text-muted-foreground/60 tracking-[0.15em] uppercase mb-1">Details</p>
-                      <p className="text-sm text-foreground/90 leading-relaxed">{selectedAlert.detail}</p>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-4">
-                      <div>
-                        <p className="text-[10px] font-bold text-muted-foreground/60 tracking-[0.15em] uppercase mb-1">Detected</p>
-                        <p className="text-sm font-medium text-foreground">{timeAgo(selectedAlert.time || selectedAlert.createdAt || Date.now())}</p>
-                      </div>
-                      <div>
-                        <p className="text-[10px] font-bold text-muted-foreground/60 tracking-[0.15em] uppercase mb-1">Status</p>
-                        <p className={`text-sm font-bold ${selectedAlert.status === 'active' ? 'text-amber-400' : 'text-emerald-400'}`}>
-                          {selectedAlert.status.toUpperCase()}
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border ${cfg.badgeClass}`}
+                          >
+                            {cfg.label}
+                          </span>
+                          {isUnread && (
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#0EA5E9]" />
+                          )}
+                        </div>
+                        <p className="text-xs text-zinc-400 mt-1 line-clamp-2">
+                          {alert.detail}
                         </p>
                       </div>
                     </div>
-                  </>
-                );
-              })()}
+
+                    <span className="text-[11px] text-zinc-500 whitespace-nowrap shrink-0">
+                      {timeAgo(alert.time || alert.createdAt || Date.now())}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Alert Detail Modal */}
+      {selectedAlert && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-sm"
+          onClick={() => setSelectedAlert(null)}
+        >
+          <div
+            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-[#121215] border-t sm:border border-white/[0.08] p-5 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-xs text-zinc-400">
+                  {timeAgo(selectedAlert.time || selectedAlert.createdAt || Date.now())}
+                </p>
+                <h3 className="text-base font-semibold text-white mt-0.5">
+                  {selectedAlert.message}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedAlert(null)}
+                className="w-8 h-8 rounded-full bg-[#18181b] border border-white/[0.08] flex items-center justify-center text-zinc-400 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
-            <div className="p-4 border-t border-border flex flex-col gap-2">
+            <p className="text-sm text-zinc-300 leading-relaxed">
+              {selectedAlert.detail}
+            </p>
+
+            <div className="flex items-center gap-2 pt-1">
               <button
-                onClick={handleViewOnMap}
-                className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-rally-blue/10 border border-rally-blue/30 text-rally-blue text-sm font-bold hover:bg-rally-blue/20 transition-colors"
+                type="button"
+                onClick={() => {
+                  setSelectedAlert(null);
+                  router.push('/dashboard');
+                }}
+                className="flex-1 min-h-[44px] py-2.5 rounded-xl bg-white hover:bg-zinc-200 text-black text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
               >
-                <MapPin className="w-4 h-4" /> View on Map
+                <MapPin className="w-3.5 h-3.5" />
+                <span>View on Map</span>
               </button>
-              
               {!selectedAlert.isRead && (
                 <button
+                  type="button"
                   onClick={() => handleMarkAsRead(selectedAlert.id)}
-                  className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-muted/60 border border-border text-foreground text-sm font-bold hover:bg-muted transition-colors"
+                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#18181b] hover:bg-zinc-800 border border-white/[0.08] text-xs font-semibold text-white transition-colors"
                 >
-                  <Check className="w-4 h-4" /> Mark as Read
+                  Mark Read
                 </button>
               )}
             </div>
-
           </div>
         </div>
       )}

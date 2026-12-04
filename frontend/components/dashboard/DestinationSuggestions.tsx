@@ -113,68 +113,70 @@ export default function DestinationSuggestions({
   const pendingSuggestions = safeSuggestions.filter((s) => s.status === 'PENDING');
 
   return (
-    <div className="bg-card border border-border rounded-2xl p-5 mb-5 shadow-sm">
-      <div className="flex items-center justify-between mb-4">
-        <div className="flex items-center gap-2">
-          <MapPin className="w-5 h-5 text-rally-blue" />
-          <h3 className="font-semibold text-foreground text-sm sm:text-base">Destination Suggestions</h3>
+    <div className="bg-[#121215] border border-white/[0.08] rounded-2xl p-4 space-y-3 text-white">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="flex items-center gap-2 min-w-0">
+          <MapPin className="w-4 h-4 text-[#0EA5E9] shrink-0" />
+          <h3 className="font-semibold text-white text-sm">Destination Suggestions</h3>
           {pendingSuggestions.length > 0 && (
-            <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-rally-blue/20 text-rally-blue">
+            <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#0EA5E9]/15 text-[#0EA5E9] border border-[#0EA5E9]/30">
               {pendingSuggestions.length} pending
             </span>
           )}
         </div>
         <button
           onClick={() => setShowModal(true)}
-          className="px-3 py-1.5 rounded-xl bg-primary text-primary-foreground text-xs font-semibold hover:opacity-90 transition-opacity flex items-center gap-1.5 shadow-sm"
+          className="px-3 py-1.5 rounded-xl bg-white text-black text-xs font-semibold hover:bg-zinc-200 transition-colors flex items-center gap-1.5 shrink-0"
         >
           <Plus className="w-3.5 h-3.5" />
-          Suggest Alternative
+          Suggest
         </button>
       </div>
 
       {actionError && (
-        <div className="p-3 mb-3 rounded-xl bg-destructive/10 border border-destructive/20 text-destructive text-xs flex items-center gap-2">
+        <div className="p-3 rounded-xl bg-red-950/30 border border-red-500/30 text-red-400 text-xs flex items-center gap-2">
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{actionError}</span>
         </div>
       )}
 
       {safeSuggestions.length === 0 ? (
-        <p className="text-xs text-muted-foreground py-2">
-          No destination suggestions yet. Members can propose alternative rally endpoints here.
+        <p className="text-xs text-zinc-400 py-1">
+          No destination suggestions yet. Members can propose alternative endpoints here.
         </p>
       ) : (
-        <div className="space-y-2.5 max-h-60 overflow-y-auto pr-1">
+        <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
           {safeSuggestions.map((s) => (
             <div
               key={s.id}
-              className={`p-3 rounded-xl border transition-all ${
+              className={`p-3 rounded-xl border transition-colors ${
                 s.status === 'APPROVED'
-                  ? 'bg-emerald-500/10 border-emerald-500/30'
+                  ? 'bg-[#10B981]/10 border-[#10B981]/30'
                   : s.status === 'REJECTED'
-                  ? 'bg-muted/30 border-border opacity-70'
-                  : 'bg-card border-border hover:border-rally-blue/50'
+                  ? 'bg-[#18181b]/60 border-white/[0.06] opacity-70'
+                  : 'bg-[#18181b] border-white/[0.08] hover:border-white/20'
               }`}
             >
               <div className="flex items-start justify-between gap-3">
-                <div className="flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-semibold text-xs sm:text-sm text-foreground">{s.destination_name || s.name || 'Unnamed destination'}</span>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-semibold text-xs sm:text-sm text-white truncate">
+                      {s.destination_name || s.name || 'Unnamed destination'}
+                    </span>
                     <span
-                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
                         s.status === 'APPROVED'
-                          ? 'bg-emerald-500/20 text-emerald-400'
+                          ? 'bg-[#10B981]/15 border-[#10B981]/30 text-[#10B981]'
                           : s.status === 'REJECTED'
-                          ? 'bg-destructive/20 text-destructive'
-                          : 'bg-amber-500/20 text-amber-400'
+                          ? 'bg-red-500/15 border-red-500/30 text-red-400'
+                          : 'bg-[#F59E0B]/15 border-[#F59E0B]/30 text-[#F59E0B]'
                       }`}
                     >
                       {s.status}
                     </span>
                   </div>
                   {s.rejection_reason && (
-                    <p className="text-[11px] text-destructive/90 mt-1 italic">
+                    <p className="text-[11px] text-red-400/90 mt-1">
                       Reason: {s.rejection_reason}
                     </p>
                   )}
@@ -185,7 +187,7 @@ export default function DestinationSuggestions({
                     <button
                       onClick={() => handleApprove(s)}
                       title="Approve destination"
-                      className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-500 transition-colors flex items-center gap-1"
+                      className="px-2.5 py-1 rounded-lg bg-[#10B981] text-black text-xs font-semibold hover:bg-emerald-400 transition-colors flex items-center gap-1"
                     >
                       <Check className="w-3 h-3" />
                       Approve
@@ -196,7 +198,7 @@ export default function DestinationSuggestions({
                         setRejectionReason('');
                       }}
                       title="Reject destination"
-                      className="px-2 py-1 rounded-lg border border-border text-xs text-muted-foreground hover:bg-destructive/20 hover:text-destructive transition-colors flex items-center gap-1"
+                      className="px-2 py-1 rounded-lg border border-white/[0.08] bg-[#121215] text-xs text-zinc-400 hover:bg-red-500/15 hover:text-red-400 transition-colors flex items-center gap-1"
                     >
                       <X className="w-3 h-3" />
                       Reject
@@ -206,24 +208,24 @@ export default function DestinationSuggestions({
               </div>
 
               {rejectingId === s.id && (
-                <div className="mt-3 pt-3 border-t border-border flex flex-col gap-2">
+                <div className="mt-3 pt-3 border-t border-white/[0.08] flex flex-col gap-2">
                   <input
                     type="text"
                     value={rejectionReason}
                     onChange={(e) => setRejectionReason(e.target.value)}
                     placeholder="Enter rejection reason (e.g., Road inaccessible)..."
-                    className="w-full bg-background border border-border rounded-lg px-3 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-rally-blue"
+                    className="w-full bg-[#121215] border border-white/[0.08] rounded-lg px-3 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#0EA5E9]"
                   />
                   <div className="flex justify-end gap-2">
                     <button
                       onClick={() => setRejectingId(null)}
-                      className="px-2 py-1 rounded-lg text-xs text-muted-foreground hover:text-foreground"
+                      className="px-2.5 py-1 rounded-lg text-xs text-zinc-400 hover:text-white"
                     >
                       Cancel
                     </button>
                     <button
                       onClick={() => handleReject(s.id)}
-                      className="px-3 py-1 rounded-lg bg-destructive text-white text-xs font-semibold hover:opacity-90"
+                      className="px-3 py-1 rounded-lg bg-[#EF4444] text-white text-xs font-semibold hover:bg-red-500"
                     >
                       Confirm Rejection
                     </button>
@@ -236,20 +238,22 @@ export default function DestinationSuggestions({
       )}
 
       {showModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-card border border-border rounded-2xl p-5 w-full max-w-md shadow-2xl animate-in zoom-in-95 duration-150">
-            <div className="flex items-center justify-between mb-4">
-              <h4 className="font-bold text-foreground text-sm sm:text-base">Suggest Alternative Destination</h4>
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#121215] border border-white/[0.08] rounded-2xl p-5 w-full max-w-md shadow-2xl">
+            <div className="flex items-center justify-between mb-3">
+              <h4 className="font-semibold text-white text-sm sm:text-base">
+                Suggest Alternative Destination
+              </h4>
               <button
                 onClick={() => setShowModal(false)}
-                className="w-7 h-7 rounded-lg border border-border flex items-center justify-center text-muted-foreground hover:text-foreground"
+                className="w-8 h-8 rounded-lg bg-[#18181b] border border-white/[0.08] flex items-center justify-center text-zinc-400 hover:text-white"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <p className="text-xs text-muted-foreground mb-3">
-              Search and propose an alternative endpoint. The group leader will review and can approve or reject your suggestion.
+            <p className="text-xs text-zinc-400 mb-3">
+              Search and propose an alternative endpoint. The convoy leader can approve or reject your suggestion.
             </p>
 
             <div className="relative mb-3">
@@ -258,24 +262,24 @@ export default function DestinationSuggestions({
                 value={searchQuery}
                 onChange={(e) => handleSearch(e.target.value)}
                 placeholder="Search place or landmark..."
-                className="w-full bg-background border border-border rounded-xl px-4 py-2.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-rally-blue"
+                className="w-full bg-[#18181b] border border-white/[0.08] rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#0EA5E9]"
               />
             </div>
 
             <div className="max-h-48 overflow-y-auto space-y-1 mb-4">
-              {searching && <p className="text-xs text-muted-foreground text-center py-2">Searching...</p>}
+              {searching && <p className="text-xs text-zinc-400 text-center py-2">Searching...</p>}
               {!searching && searchResults.length === 0 && searchQuery && (
-                <p className="text-xs text-muted-foreground text-center py-2">No matching locations found.</p>
+                <p className="text-xs text-zinc-400 text-center py-2">No matching locations found.</p>
               )}
               {searchResults.map((dest, i) => (
                 <button
                   key={i}
                   onClick={() => handleSuggest(dest)}
                   disabled={loading}
-                  className="w-full text-left p-2.5 rounded-xl hover:bg-white/5 transition-colors border border-transparent hover:border-border text-xs flex items-center justify-between"
+                  className="w-full text-left p-2.5 rounded-xl hover:bg-white/[0.06] transition-colors border border-transparent hover:border-white/[0.08] text-xs flex items-center justify-between gap-2"
                 >
-                  <span className="font-semibold text-foreground">{dest.name}</span>
-                  <span className="text-[10px] text-muted-foreground">Select</span>
+                  <span className="font-medium text-white truncate">{dest.name}</span>
+                  <span className="text-[11px] text-zinc-400 shrink-0">Select</span>
                 </button>
               ))}
             </div>
@@ -283,7 +287,7 @@ export default function DestinationSuggestions({
             <div className="flex justify-end">
               <button
                 onClick={() => setShowModal(false)}
-                className="px-4 py-2 rounded-xl border border-border text-xs font-semibold text-muted-foreground hover:text-foreground transition-colors"
+                className="px-4 py-2 rounded-xl bg-[#18181b] border border-white/[0.08] text-xs font-semibold text-zinc-300 hover:text-white transition-colors"
               >
                 Close
               </button>

@@ -72,40 +72,46 @@ export default function MeetupReadinessCard({
   const clampedPercentage = Math.max(0, Math.min(100, percentage));
 
   return (
-    <div className="bg-card border border-border rounded-2xl p-5 mb-5 shadow-sm">
-      <div className="flex items-center justify-between mb-3">
-        <div className="flex items-center gap-2">
-          <Flag className="w-5 h-5 text-amber-500" />
-          <div>
-            <h3 className="font-semibold text-foreground text-sm sm:text-base">Meetup Point Coordination</h3>
+    <div className="bg-[#121215] border border-white/[0.08] rounded-2xl p-4 space-y-3.5 text-white">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex items-start gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded-lg bg-[#F59E0B]/10 border border-[#F59E0B]/30 flex items-center justify-center shrink-0">
+            <Flag className="w-4 h-4 text-[#F59E0B]" />
+          </div>
+          <div className="min-w-0">
+            <h3 className="font-semibold text-white text-sm">Meetup Readiness</h3>
             {meetupName && (
-              <p className="text-xs text-muted-foreground">Gathering at: <span className="font-medium text-foreground">{meetupName}</span></p>
+              <p className="text-xs text-zinc-400 truncate mt-0.5">
+                Assembly: <span className="font-medium text-white">{meetupName}</span>
+              </p>
             )}
           </div>
         </div>
 
         {readiness && (
           <span
-            className={`px-2.5 py-1 rounded-full text-xs font-bold ${
+            className={`px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border ${
               isAllReady
-                ? 'bg-emerald-500/20 text-emerald-400'
-                : 'bg-amber-500/20 text-amber-400'
+                ? 'bg-[#10B981]/10 border-[#10B981]/30 text-[#10B981]'
+                : 'bg-[#F59E0B]/10 border-[#F59E0B]/30 text-[#F59E0B]'
             }`}
           >
-            {isAllReady ? 'All Members Ready' : `${readiness.ready_members} / ${readiness.total_members} Ready`}
+            {isAllReady ? 'All Ready' : `${readiness.ready_members} / ${readiness.total_members} Ready`}
           </span>
         )}
       </div>
 
       {readiness && (
-        <div className="mb-4">
-          <div className="flex justify-between text-xs text-muted-foreground mb-1.5 font-medium">
-            <span>Readiness Progress</span>
-            <span>{clampedPercentage}%</span>
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
+            <span className="font-semibold text-white">Readiness: {clampedPercentage}%</span>
+            <span className="text-zinc-400">
+              {readiness.ready_members} of {readiness.total_members} Members Ready
+            </span>
           </div>
-          <div className="w-full h-2 bg-muted rounded-full overflow-hidden">
+          <div className="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden">
             <div
-              className="h-full bg-emerald-500 transition-all duration-300"
+              className="h-full bg-[#10B981] transition-all duration-300 rounded-full"
               style={{ width: `${clampedPercentage}%` }}
             />
           </div>
@@ -113,37 +119,39 @@ export default function MeetupReadinessCard({
       )}
 
       {error && (
-        <div className="p-2.5 mb-3 rounded-xl bg-destructive/10 border border-destructive/20 text-destructive text-xs flex items-center gap-2">
+        <div className="p-2.5 rounded-xl bg-red-950/30 border border-red-500/30 text-red-400 text-xs flex items-center gap-2">
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
-      <div className="border-t border-border pt-3 flex flex-col sm:flex-row items-center justify-between gap-3">
-        <span className="text-xs font-medium text-muted-foreground">Update your arrival status:</span>
+      <div className="border-t border-white/[0.08] pt-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <span className="text-xs text-zinc-400">Update arrival status</span>
         <div className="flex items-center gap-2 w-full sm:w-auto">
           <button
+            type="button"
             onClick={() => handleStatusChange('ARRIVED')}
             disabled={loading}
-            className={`flex-1 sm:flex-none px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all ${
+            className={`flex-1 sm:flex-none min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap ${
               myStatus === 'ARRIVED'
-                ? 'bg-amber-500/20 border-amber-500 text-amber-400'
-                : 'border-border bg-card text-muted-foreground hover:bg-white/5'
+                ? 'bg-[#F59E0B]/15 border-[#F59E0B] text-[#F59E0B]'
+                : 'border-white/[0.08] bg-[#18181b] text-zinc-300 hover:bg-zinc-800'
             }`}
           >
             I&apos;ve Arrived
           </button>
           <button
+            type="button"
             onClick={() => handleStatusChange('READY')}
             disabled={loading}
-            className={`flex-1 sm:flex-none px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
+            className={`flex-1 sm:flex-none min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap ${
               myStatus === 'READY'
-                ? 'bg-emerald-500/20 border-emerald-500 text-emerald-400'
-                : 'border-border bg-card text-muted-foreground hover:bg-white/5'
+                ? 'bg-[#10B981] border-[#10B981] text-black'
+                : 'border-white/[0.08] bg-[#18181b] text-zinc-300 hover:bg-zinc-800'
             }`}
           >
             <Check className="w-3.5 h-3.5" />
-            I&apos;m Ready to Ride
+            Ready to Ride
           </button>
         </div>
       </div>
