@@ -1,8 +1,8 @@
 import uuid
 from datetime import datetime
-from typing import Optional
+from typing import Any, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from app.models.enums import SuggestionStatus
 
@@ -10,6 +10,14 @@ from app.models.enums import SuggestionStatus
 class DestinationSuggestionCreate(BaseModel):
     """Payload for creating a new destination suggestion."""
     name: str = Field(..., min_length=1, max_length=255)
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_destination_name(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            if not data.get("name") and data.get("destination_name"):
+                data = {**data, "name": data["destination_name"]}
+        return data
 
     @field_validator("name")
     @classmethod
@@ -28,7 +36,9 @@ class DestinationSuggestionResponse(BaseModel):
     id: uuid.UUID
     group_id: uuid.UUID
     suggested_by: uuid.UUID
+    user_id: Optional[uuid.UUID] = None
     name: str
+    destination_name: str = ""
     latitude: float
     longitude: float
     status: SuggestionStatus
@@ -39,6 +49,14 @@ class DestinationSuggestionResponse(BaseModel):
     updated_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+    @model_validator(mode="after")
+    def populate_frontend_aliases(self) -> "DestinationSuggestionResponse":
+        if not self.destination_name:
+            self.destination_name = self.name
+        if self.user_id is None:
+            self.user_id = self.suggested_by
+        return self
 
 
 class DestinationSuggestionReview(BaseModel):

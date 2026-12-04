@@ -45,19 +45,30 @@ def _make_member_rows(group_id: uuid.UUID, user_ids):
     return rows
 
 
-def test_recommendations_require_leader(client, mock_db):
+def test_recommendations_allowed_for_member_and_confirm_requires_leader(client, mock_db):
     group_id = uuid.uuid4()
     member_id = uuid.uuid4()
-    # require_group_leader queries GroupMember and checks role == LEADER
+    # require_group_member allows any active member on GET /recommendations
     mock_db.scalars.return_value.first.return_value = SimpleNamespace(
         group_id=group_id, user_id=member_id, role=MemberRole.MEMBER, status=MemberStatus.ACTIVE
     )
+    mock_db.scalars.return_value.all.return_value = []
+    mock_db.execute.return_value.all.return_value = _make_member_rows(group_id, [member_id])
     tok = make_token(str(member_id))
-    res = client.get(
-        f"/api/v1/groups/{group_id}/meetup/recommendations",
+    with patch("app.services.live_state_service.get_live_locations", new=AsyncMock(return_value={})):
+        res = client.get(
+            f"/api/v1/groups/{group_id}/meetup/recommendations",
+            headers={"Authorization": f"Bearer {tok}"},
+        )
+    assert res.status_code == 200
+
+    # Non-leader still forbidden from confirming meetup
+    confirm_res = client.post(
+        f"/api/v1/groups/{group_id}/meetup/confirm",
         headers={"Authorization": f"Bearer {tok}"},
+        json={"name": "Cafe", "latitude": 19.076, "longitude": 72.877},
     )
-    assert res.status_code == 403
+    assert confirm_res.status_code == 403
 
 
 def test_waiting_state_when_members_missing_or_stale_or_inaccurate(client, mock_db):
@@ -133,7 +144,7 @@ def test_inaccurate_location_blocks_recommendations(client, mock_db):
             "user_id": str(users[1]),
             "latitude": 19.0800,
             "longitude": 72.8800,
-            "accuracy": 500.0,
+            "accuracy": 650.0,
             "recorded_at": now.isoformat(),
         },
     }
@@ -323,3 +334,44 @@ def test_cancel_meetup_creation(client, mock_db):
     )
     assert res.status_code == 200
     assert res.json()["status"] == "cancelled"
+
+
+def test_solo_member_coarse_accuracy_and_poi_fallback_returns_ready(client, mock_db):
+    group_id = uuid.uuid4()
+    solo_user = uuid.uuid4()
+    now = datetime.now(timezone.utc)
+
+    mock_db.scalars.return_value.first.return_value = SimpleNamespace(
+        group_id=group_id, user_id=solo_user, role=MemberRole.LEADER, status=MemberStatus.ACTIVE
+    )
+    mock_db.scalars.return_value.all.return_value = []
+    mock_db.execute.return_value.all.return_value = _make_member_rows(group_id, [solo_user])
+
+    fake_locs = {
+        str(solo_user): {
+            "user_id": str(solo_user),
+            "latitude": 22.7196,
+            "longitude": 75.8577,
+            "accuracy": 800.0,
+            "recorded_at": now.isoformat(),
+        }
+    }
+
+    with (
+        patch("app.services.live_state_service.get_live_locations", new=AsyncMock(return_value=fake_locs)),
+        patch("app.services.meetup_recommendation._query_overpass_pois", new=AsyncMock(return_value=[])),
+        patch("app.services.meetup_recommendation._query_nominatim_pois", new=AsyncMock(return_value=[])),
+        patch("app.services.meetup_recommendation._compute_osrm_matrix", new=AsyncMock(return_value=None)),
+    ):
+        res = client.get(
+            f"/api/v1/groups/{group_id}/meetup/recommendations",
+            headers={"Authorization": f"Bearer {make_token(str(solo_user))}"},
+        )
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body["status"] == "READY"
+    assert body["ready_members_count"] == 1
+    assert body["member_locations"][0]["status"] == "VALID"
+    assert len(body["recommendations"]) == 1
+    assert body["recommendations"][0]["id"] == "fallback-geometric-median"

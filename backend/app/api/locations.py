@@ -108,7 +108,6 @@ async def submit_location_endpoint(
 ):
     """Record one GPS reading. Requires an active member of the trip's
     group, and the trip must currently be ACTIVE."""
-    _reject_null_island(data.latitude, data.longitude)
     uid = uuid.UUID(user_id)
     recorded = await run_in_threadpool(location_service.record_location, db, trip, uid, data)
     await _sync_live_state_and_broadcast(trip, uid, recorded)
@@ -149,7 +148,6 @@ async def submit_standalone_location_endpoint(
 ):
     """Flat REST GPS ingestion endpoint (`POST /api/v1/locations`) with strict
     JWT `sub` user extraction and trip membership verification."""
-    _reject_null_island(data.latitude, data.longitude)
     trip = await run_in_threadpool(trip_service.get_trip_by_id, db, data.trip_id)
     if not trip:
         from app.core.errors import AppHTTPException

@@ -81,7 +81,7 @@ export function getReadiness(groupId: string): Promise<{
 
 export function suggestDestination(
   groupId: string,
-  input: { destination_name: string; latitude: number; longitude: number }
+  input: { name?: string; destination_name: string; latitude: number; longitude: number }
 ): Promise<ApiDestinationSuggestion> {
   return api.post<ApiDestinationSuggestion>(`/groups/${groupId}/suggestions`, input);
 }

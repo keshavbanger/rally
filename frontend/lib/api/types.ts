@@ -59,7 +59,9 @@ export interface ApiGroup {
 export interface ApiDestinationSuggestion {
   id: string;
   group_id: string;
-  user_id: string;
+  user_id?: string;
+  suggested_by?: string;
+  name?: string;
   destination_name: string;
   latitude: number;
   longitude: number;

@@ -201,3 +201,54 @@ def test_meetup_and_readiness_api_endpoints():
         app.dependency_overrides.pop(get_db, None)
         app.dependency_overrides.pop(require_group_member, None)
         app.dependency_overrides.pop(require_group_leader, None)
+
+
+def test_get_group_readiness_computes_percentage_and_counts():
+    from app.schemas.destination_suggestion import DestinationSuggestionCreate, DestinationSuggestionResponse
+    from app.models.enums import SuggestionStatus
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    group_id = uuid.uuid4()
+    group = SimpleNamespace(id=group_id, journey_mode=JourneyMode.MEETUP_FIRST, session_status=SessionStatus.MEETUP)
+    members = [
+        SimpleNamespace(arrival_status=ArrivalStatus.ARRIVED),
+        SimpleNamespace(arrival_status=ArrivalStatus.READY),
+        SimpleNamespace(arrival_status=ArrivalStatus.NOT_ARRIVED),
+        SimpleNamespace(arrival_status=ArrivalStatus.NOT_ARRIVED),
+    ]
+    db = MagicMock()
+    db.scalars.side_effect = [
+        MagicMock(first=MagicMock(return_value=group)),
+        MagicMock(all=MagicMock(return_value=members)),
+    ]
+    readiness = group_service.get_group_readiness(db, group_id)
+    assert readiness["total_members"] == 4
+    assert readiness["ready_members"] == 2
+    assert readiness["arrived_members"] == 1
+    assert readiness["all_ready"] is False
+    assert readiness["readiness_percentage"] == 50
+
+    payload = DestinationSuggestionCreate(destination_name="Lonavala", latitude=18.75, longitude=73.41)
+    assert payload.name == "Lonavala"
+
+    uid = uuid.uuid4()
+    now = datetime.now(timezone.utc)
+    resp = DestinationSuggestionResponse.model_validate(
+        SimpleNamespace(
+            id=uuid.uuid4(),
+            group_id=group_id,
+            suggested_by=uid,
+            name="Lonavala",
+            latitude=18.75,
+            longitude=73.41,
+            status=SuggestionStatus.PENDING,
+            reviewed_by=None,
+            reviewed_at=None,
+            rejection_reason=None,
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    assert resp.destination_name == "Lonavala"
+    assert resp.user_id == uid

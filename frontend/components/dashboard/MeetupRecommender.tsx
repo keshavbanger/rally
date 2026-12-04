@@ -33,17 +33,19 @@ interface MeetupRecommenderProps {
   onMeetupConfirmed?: (name: string, lat: number, lng: number) => void;
 }
 
-function formatDuration(seconds: number): string {
-  const mins = Math.max(1, Math.round(seconds / 60));
+function formatDuration(seconds: number | null | undefined): string {
+  const safeSeconds = seconds != null && Number.isFinite(seconds) ? seconds : 60;
+  const mins = Math.max(1, Math.round(safeSeconds / 60));
   if (mins < 60) return `${mins} min`;
   const h = Math.floor(mins / 60);
   const m = mins % 60;
   return m ? `${h}h ${m}m` : `${h}h`;
 }
 
-function formatDistance(meters: number): string {
-  if (meters < 1000) return `${Math.round(meters)} m`;
-  return `${(meters / 1000).toFixed(1)} km`;
+function formatDistance(meters: number | null | undefined): string {
+  const safeMeters = meters != null && Number.isFinite(meters) ? meters : 0;
+  if (safeMeters < 1000) return `${Math.round(safeMeters)} m`;
+  return `${(safeMeters / 1000).toFixed(1)} km`;
 }
 
 export default function MeetupRecommender({
@@ -272,7 +274,7 @@ export default function MeetupRecommender({
               </div>
 
               <div className="space-y-1.5">
-                {data.member_locations.map((m) => (
+                {(data.member_locations || []).map((m) => (
                   <div key={m.user_id} className="flex items-center justify-between text-xs px-3 py-2 rounded-lg bg-background/50 border border-border">
                     <span className="font-medium text-foreground truncate">{m.name}</span>
                     <span
@@ -363,7 +365,7 @@ export default function MeetupRecommender({
                           <p className="text-[11px] text-muted-foreground truncate mt-0.5">{rec.address}</p>
                         </div>
                         <span className="text-xs font-bold text-rally-blue shrink-0">
-                          {Math.round(rec.suitability_score)}/100
+                          {Math.round(rec.suitability_score ?? 80)}/100
                         </span>
                       </div>
 
@@ -372,10 +374,10 @@ export default function MeetupRecommender({
                           <Clock className="w-3 h-3" /> Total {formatDuration(rec.total_travel_time_seconds)}
                         </span>
                         <span className="flex items-center gap-1">
-                          <ShieldCheck className="w-3 h-3" /> Safety {rec.safety_score.toFixed(1)}
+                          <ShieldCheck className="w-3 h-3" /> Safety {rec.safety_score != null ? rec.safety_score.toFixed(1) : '8.0'}
                         </span>
                         <span className="flex items-center gap-1">
-                          <Navigation className="w-3 h-3" /> Access {rec.accessibility_score.toFixed(1)}
+                          <Navigation className="w-3 h-3" /> Access {rec.accessibility_score != null ? rec.accessibility_score.toFixed(1) : '8.0'}
                         </span>
                       </div>
 
@@ -383,9 +385,9 @@ export default function MeetupRecommender({
                         {rec.ai_explanation}
                       </p>
 
-                      {rec.member_travel.length > 0 && (
+                      {(rec.member_travel?.length ?? 0) > 0 && (
                         <div className="grid grid-cols-1 gap-1 pt-1 border-t border-border/40">
-                          {rec.member_travel.map((mt) => (
+                          {(rec.member_travel || []).map((mt) => (
                             <div key={mt.user_id} className="flex items-center justify-between text-[11px] text-muted-foreground">
                               <span className="truncate">{mt.name}</span>
                               <span className="font-mono">

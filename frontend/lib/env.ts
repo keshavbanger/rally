@@ -24,9 +24,29 @@ function readEnv(name: string, value: string | undefined, required: boolean): st
   return value;
 }
 
+function getWsUrl(apiUrl: string): string {
+  const explicit = process.env.NEXT_PUBLIC_WS_URL?.trim();
+  if (explicit) {
+    return explicit.replace(/^http/i, 'ws').replace(/\/+$/, '');
+  }
+  const explicitApi = process.env.NEXT_PUBLIC_API_URL?.trim();
+  if (explicitApi) {
+    return apiUrl.replace(/^http/i, 'ws').replace(/\/+$/, '');
+  }
+  if (typeof window !== 'undefined' && window.location?.host) {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${proto}//${window.location.host}`;
+  }
+  return apiUrl.replace(/^http/i, 'ws').replace(/\/+$/, '');
+}
+
+const resolvedApiUrl = (
+  readEnv('NEXT_PUBLIC_API_URL', process.env.NEXT_PUBLIC_API_URL, true) || 'http://localhost:8000'
+).replace(/\/+$/, '');
+
 export const env = {
-  apiUrl: (readEnv('NEXT_PUBLIC_API_URL', process.env.NEXT_PUBLIC_API_URL, true) || 'http://localhost:8000').replace(/\/+$/, ''),
-  wsUrl: (readEnv('NEXT_PUBLIC_WS_URL', process.env.NEXT_PUBLIC_WS_URL, true) || 'ws://localhost:8000').replace(/\/+$/, ''),
+  apiUrl: resolvedApiUrl,
+  wsUrl: getWsUrl(resolvedApiUrl),
   supabaseUrl: readEnv('NEXT_PUBLIC_SUPABASE_URL', process.env.NEXT_PUBLIC_SUPABASE_URL, true) || 'https://placeholder.supabase.co',
   supabaseAnonKey: readEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY, true) || 'placeholder-anon-key',
 };

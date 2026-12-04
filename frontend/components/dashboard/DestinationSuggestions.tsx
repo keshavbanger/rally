@@ -30,7 +30,7 @@ export default function DestinationSuggestions({
   const loadSuggestions = useCallback(async () => {
     try {
       const data = await groupsApi.listSuggestions(groupId);
-      setSuggestions(data);
+      setSuggestions(Array.isArray(data) ? data : []);
     } catch (err) {
       console.warn('Failed to load destination suggestions:', err);
     }
@@ -64,6 +64,7 @@ export default function DestinationSuggestions({
     setLoading(true);
     try {
       await groupsApi.suggestDestination(groupId, {
+        name: dest.name,
         destination_name: dest.name,
         latitude: dest.latitude,
         longitude: dest.longitude,
@@ -85,7 +86,7 @@ export default function DestinationSuggestions({
       await groupsApi.approveSuggestion(groupId, sugg.id);
       await loadSuggestions();
       if (onDestinationApproved) {
-        onDestinationApproved(sugg.destination_name, sugg.latitude, sugg.longitude);
+        onDestinationApproved(sugg.destination_name || sugg.name || '', sugg.latitude, sugg.longitude);
       }
     } catch (err: any) {
       setActionError(err?.message || 'Failed to approve suggestion.');
@@ -108,7 +109,8 @@ export default function DestinationSuggestions({
     }
   };
 
-  const pendingSuggestions = suggestions.filter((s) => s.status === 'PENDING');
+  const safeSuggestions = Array.isArray(suggestions) ? suggestions : [];
+  const pendingSuggestions = safeSuggestions.filter((s) => s.status === 'PENDING');
 
   return (
     <div className="bg-card border border-border rounded-2xl p-5 mb-5 shadow-sm">
@@ -138,13 +140,13 @@ export default function DestinationSuggestions({
         </div>
       )}
 
-      {suggestions.length === 0 ? (
+      {safeSuggestions.length === 0 ? (
         <p className="text-xs text-muted-foreground py-2">
           No destination suggestions yet. Members can propose alternative rally endpoints here.
         </p>
       ) : (
         <div className="space-y-2.5 max-h-60 overflow-y-auto pr-1">
-          {suggestions.map((s) => (
+          {safeSuggestions.map((s) => (
             <div
               key={s.id}
               className={`p-3 rounded-xl border transition-all ${
@@ -158,7 +160,7 @@ export default function DestinationSuggestions({
               <div className="flex items-start justify-between gap-3">
                 <div className="flex-1">
                   <div className="flex items-center gap-2">
-                    <span className="font-semibold text-xs sm:text-sm text-foreground">{s.destination_name}</span>
+                    <span className="font-semibold text-xs sm:text-sm text-foreground">{s.destination_name || s.name || 'Unnamed destination'}</span>
                     <span
                       className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
                         s.status === 'APPROVED'

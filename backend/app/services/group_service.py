@@ -407,12 +407,18 @@ def get_group_readiness(db: Session, group_id: uuid.UUID) -> dict:
     ).all()
     total = len(members)
     ready = sum(1 for m in members if m.arrival_status in (ArrivalStatus.ARRIVED, ArrivalStatus.READY))
+    arrived = sum(1 for m in members if m.arrival_status == ArrivalStatus.ARRIVED)
+    all_ready = (ready == total) if total > 0 else False
+    readiness_pct = round((ready / total) * 100) if total > 0 else 0
     return {
         "group_id": group_id,
         "journey_mode": group.journey_mode,
         "session_status": group.session_status,
         "total_members": total,
         "ready_members": ready,
+        "arrived_members": arrived,
+        "all_ready": all_ready,
+        "readiness_percentage": readiness_pct,
         "is_ready_to_start": ready > 0 and (group.journey_mode == JourneyMode.DIRECT_DESTINATION or ready == total),
     }
 

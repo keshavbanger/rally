@@ -8,7 +8,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.database import get_db
 from app.core.redis import get_redis
-from app.dependencies.group import require_group_leader
+from app.dependencies.group import require_group_leader, require_group_member
 from app.models.group_member import GroupMember
 from app.schemas.meetup import (
     MeetupConfirmRequest,
@@ -33,12 +33,12 @@ def _optional_redis():
 )
 async def get_meetup_recommendations_endpoint(
     group_id: UUID,
-    leader: GroupMember = Depends(require_group_leader),
+    member: GroupMember = Depends(require_group_member),
     db: Session = Depends(get_db),
 ):
     """Collect and validate all active group member locations and return top-3
     AI-ranked meetup point recommendations (or a waiting state if any member
-    still needs to share a valid, recent location). Leader-only."""
+    still needs to share a valid, recent location)."""
     redis = _optional_redis()
     return await meetup_recommendation.recommend_meetup(db, redis, group_id)
 

@@ -59,6 +59,18 @@ export default function MeetupReadinessCard({
     }
   };
 
+  const percentage = readiness
+    ? (readiness.readiness_percentage ??
+        (readiness.total_members > 0
+          ? Math.round((readiness.ready_members / readiness.total_members) * 100)
+          : 0))
+    : 0;
+  const isAllReady = readiness
+    ? (readiness.all_ready ??
+        (readiness.ready_members === readiness.total_members && readiness.total_members > 0))
+    : false;
+  const clampedPercentage = Math.max(0, Math.min(100, percentage));
+
   return (
     <div className="bg-card border border-border rounded-2xl p-5 mb-5 shadow-sm">
       <div className="flex items-center justify-between mb-3">
@@ -75,12 +87,12 @@ export default function MeetupReadinessCard({
         {readiness && (
           <span
             className={`px-2.5 py-1 rounded-full text-xs font-bold ${
-              readiness.all_ready
+              isAllReady
                 ? 'bg-emerald-500/20 text-emerald-400'
                 : 'bg-amber-500/20 text-amber-400'
             }`}
           >
-            {readiness.all_ready ? 'All Members Ready' : `${readiness.ready_members} / ${readiness.total_members} Ready`}
+            {isAllReady ? 'All Members Ready' : `${readiness.ready_members} / ${readiness.total_members} Ready`}
           </span>
         )}
       </div>
@@ -89,12 +101,12 @@ export default function MeetupReadinessCard({
         <div className="mb-4">
           <div className="flex justify-between text-xs text-muted-foreground mb-1.5 font-medium">
             <span>Readiness Progress</span>
-            <span>{readiness.readiness_percentage}%</span>
+            <span>{clampedPercentage}%</span>
           </div>
           <div className="w-full h-2 bg-muted rounded-full overflow-hidden">
             <div
               className="h-full bg-emerald-500 transition-all duration-300"
-              style={{ width: `${readiness.readiness_percentage}%` }}
+              style={{ width: `${clampedPercentage}%` }}
             />
           </div>
         </div>

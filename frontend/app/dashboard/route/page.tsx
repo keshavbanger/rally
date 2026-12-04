@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import React, { Component, useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Search, Map as MapIcon, Loader2, Navigation, AlertTriangle,
@@ -141,12 +141,50 @@ function StopSearchInput({
   );
 }
 
+// ─── Lightweight Error Boundary for isolated cards ───────────────────────────
+
+class CardErrorBoundary extends Component<
+  { name: string; children: React.ReactNode },
+  { hasError: boolean }
+> {
+  constructor(props: { name: string; children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: unknown) {
+    console.error(`[RoutePage] Card "${this.props.name}" crashed:`, error);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="p-4 rounded-2xl border border-border bg-card text-xs text-muted-foreground flex items-center justify-between gap-2">
+          <span>Unable to display {this.props.name}.</span>
+          <button
+            type="button"
+            onClick={() => this.setState({ hasError: false })}
+            className="text-rally-blue hover:underline font-medium shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 // ─── Main page ────────────────────────────────────────────────────────────────
 
 export default function RoutePage() {
   const router = useRouter();
   const { group } = useGroup();
-  const isLeader = group?.members.find((m) => m.isCurrentUser)?.role === 'Leader';
+  const isLeader = Boolean(group?.members?.find((m) => m.isCurrentUser)?.role === 'Leader');
   const { loc: deviceLoc, error: locError } = useDeviceLocation();
 
   // Starting location (current GPS or manually selected)
@@ -383,19 +421,21 @@ export default function RoutePage() {
 
               {/* Map Column */}
               <div className="h-[50vh] lg:h-[70vh] min-h-[400px] w-full rounded-2xl overflow-hidden border border-border bg-card">
-                <LiveMap
-                  group={group}
-                  customDestination={primaryDest}
-                  waypoints={waypoints.map((w, i) => ({ name: w.dest.name, lat: w.dest.latitude, lng: w.dest.longitude, order: i + 1 }))}
-                  meetupCandidates={meetupCandidates}
-                  selectedMeetupId={selectedMeetupId}
-                  routeAlternatives={routeAlternatives.map((r) => ({
-                    id: r.id,
-                    coordinates: r.coordinates,
-                    selected: r.id === selectedRouteId,
-                  }))}
-                  onRouteSelect={(id) => setSelectedRouteId(id)}
-                />
+                <CardErrorBoundary name="Live Map">
+                  <LiveMap
+                    group={group}
+                    customDestination={primaryDest}
+                    waypoints={waypoints.map((w, i) => ({ name: w.dest.name, lat: w.dest.latitude, lng: w.dest.longitude, order: i + 1 }))}
+                    meetupCandidates={meetupCandidates}
+                    selectedMeetupId={selectedMeetupId}
+                    routeAlternatives={routeAlternatives.map((r) => ({
+                      id: r.id,
+                      coordinates: r.coordinates,
+                      selected: r.id === selectedRouteId,
+                    }))}
+                    onRouteSelect={(id) => setSelectedRouteId(id)}
+                  />
+                </CardErrorBoundary>
               </div>
 
               {/* Controls Column */}
@@ -425,38 +465,44 @@ export default function RoutePage() {
 
                 {/* ── AI Meetup Point Recommendation ──────────────────────────── */}
                 {group?.id && (
-                  <MeetupRecommender
-                    groupId={group.id}
-                    isLeader={isLeader}
-                    currentMeetupName={group.meetupName}
-                    onCandidatesChange={(cands, selId) => {
-                      setMeetupCandidates(cands);
-                      setSelectedMeetupId(selId);
-                    }}
-                  />
+                  <CardErrorBoundary name="AI Meetup Point">
+                    <MeetupRecommender
+                      groupId={group.id}
+                      isLeader={isLeader}
+                      currentMeetupName={group.meetupName}
+                      onCandidatesChange={(cands, selId) => {
+                        setMeetupCandidates(cands);
+                        setSelectedMeetupId(selId);
+                      }}
+                    />
+                  </CardErrorBoundary>
                 )}
 
                 {/* ── Meetup Readiness Coordination (MEETUP_FIRST mode) ─────────── */}
                 {group?.id && group.journeyMode === 'MEETUP_FIRST' && (
-                  <MeetupReadinessCard
-                    groupId={group.id}
-                    isLeader={isLeader}
-                    meetupName={group.meetupName}
-                  />
+                  <CardErrorBoundary name="Meetup Readiness">
+                    <MeetupReadinessCard
+                      groupId={group.id}
+                      isLeader={isLeader}
+                      meetupName={group.meetupName}
+                    />
+                  </CardErrorBoundary>
                 )}
 
                 {/* ── Destination Suggestion System ───────────────────────────── */}
                 {group?.id && (
-                  <DestinationSuggestions
-                    groupId={group.id}
-                    isLeader={isLeader}
-                    onDestinationApproved={(newDest, lat, lng) => {
-                      if (lat && lng) {
-                        setDestination({ name: newDest, latitude: lat, longitude: lng });
-                      }
-                      setDestQuery(newDest);
-                    }}
-                  />
+                  <CardErrorBoundary name="Destination Suggestions">
+                    <DestinationSuggestions
+                      groupId={group.id}
+                      isLeader={isLeader}
+                      onDestinationApproved={(newDest, lat, lng) => {
+                        if (lat && lng) {
+                          setDestination({ name: newDest, latitude: lat, longitude: lng });
+                        }
+                        setDestQuery(newDest);
+                      }}
+                    />
+                  </CardErrorBoundary>
                 )}
 
                 {/* ── Stop list ──────────────────────────────────────────────── */}
@@ -652,11 +698,11 @@ export default function RoutePage() {
                       </span>
                       {waypoints.map((wp, i) => (
                         <span key={wp.id} className="flex items-center gap-1.5">
-                          <Circle className="w-3 h-3 text-rally-blue fill-rally-blue/30" /> Stop {i + 1}: {wp.dest.name.split(',')[0]}
+                          <Circle className="w-3 h-3 text-rally-blue fill-rally-blue/30" /> Stop {i + 1}: {wp.dest?.name?.split(',')[0] ?? 'Stop'}
                         </span>
                       ))}
                       <span className="flex items-center gap-1.5">
-                        <Flag className="w-3.5 h-3.5 text-red-400" /> {destination?.name.split(',')[0]}
+                        <Flag className="w-3.5 h-3.5 text-red-400" /> {destination?.name?.split(',')[0] ?? 'Destination'}
                       </span>
                     </div>
 

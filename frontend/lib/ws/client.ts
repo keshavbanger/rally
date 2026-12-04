@@ -17,6 +17,7 @@ import type { ClientLocationUpdateMessage, ClientMessage, ConnectionStatus, Serv
 
 const BASE_BACKOFF_MS = 1000;
 const MAX_BACKOFF_MS = 16000;
+const MAX_RECONNECT_ATTEMPTS = 5;
 const HEARTBEAT_INTERVAL_MS = 20000;
 const PONG_TIMEOUT_MS = 10000;
 const ZOMBIE_TIMEOUT_MS = 30000;
@@ -115,6 +116,7 @@ export class TripSocket {
       return;
     }
     this.intentionallyClosed = false;
+    this.reconnectAttempt = 0;
     this.bindLifecycleListeners();
     await this.open();
   }
@@ -192,9 +194,17 @@ export class TripSocket {
       }
     };
 
-    ws.onclose = () => {
+    ws.onclose = (event) => {
       this.stopHeartbeat();
-      if (this.intentionallyClosed) {
+      if (this.ws === ws) {
+        this.ws = null;
+      }
+      if (
+        this.intentionallyClosed ||
+        event.code === 1000 ||
+        (event.code >= 4400 && event.code < 4500)
+      ) {
+        this.intentionallyClosed = true;
         this.setStatus('DISCONNECTED');
         return;
       }
@@ -203,6 +213,10 @@ export class TripSocket {
   }
 
   private scheduleReconnect(): void {
+    if (this.reconnectAttempt >= MAX_RECONNECT_ATTEMPTS) {
+      this.setStatus('ERROR');
+      return;
+    }
     this.setStatus('RECONNECTING');
     const delay = Math.min(BASE_BACKOFF_MS * 2 ** this.reconnectAttempt, MAX_BACKOFF_MS);
     this.reconnectAttempt += 1;
