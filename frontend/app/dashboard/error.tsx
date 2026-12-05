@@ -26,6 +26,11 @@ export default function DashboardError({
           <p className="text-sm text-muted-foreground">
             An unexpected error occurred while rendering this dashboard view.
           </p>
+          {error?.message && (
+            <p className="text-xs font-mono text-amber-300/90 bg-black/40 border border-white/[0.08] rounded-lg px-3 py-2 break-words">
+              {error.message}
+            </p>
+          )}
         </div>
         <div className="flex items-center justify-center gap-3 pt-2">
           <button

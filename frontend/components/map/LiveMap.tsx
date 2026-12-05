@@ -992,6 +992,30 @@ function GoogleAuthWatcher({ onAuthFailure }: { onAuthFailure: () => void }) {
 
 // ─── Root export ──────────────────────────────────────────────────────────────
 
+class GoogleMapErrorBoundary extends React.Component<
+  { onError: () => void; children: React.ReactNode },
+  { hasError: boolean }
+> {
+  constructor(props: { onError: () => void; children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: unknown) {
+    console.warn('Google Maps render error, falling back to OpenStreetMap:', error);
+    this.props.onError();
+  }
+
+  render() {
+    if (this.state.hasError) return null;
+    return this.props.children;
+  }
+}
+
 export default function LiveMap(props: LiveMapProps) {
   const deviceLoc = useDeviceLocation();
   const [googleAuthFailed, setGoogleAuthFailed] = useState(false);
@@ -1026,15 +1050,17 @@ export default function LiveMap(props: LiveMapProps) {
           : 'min-h-[420px] rounded-2xl border border-border'
       }`}
     >
-      <APIProvider
-        apiKey={GOOGLE_MAPS_API_KEY}
-        version="quarterly"
-        libraries={['places', 'geometry']}
-        onError={() => setGoogleAuthFailed(true)}
-      >
-        <GoogleAuthWatcher onAuthFailure={() => setGoogleAuthFailed(true)} />
-        <MapContent {...props} deviceLoc={deviceLoc} />
-      </APIProvider>
+      <GoogleMapErrorBoundary onError={() => setGoogleAuthFailed(true)}>
+        <APIProvider
+          apiKey={GOOGLE_MAPS_API_KEY}
+          version="quarterly"
+          libraries={['places', 'geometry']}
+          onError={() => setGoogleAuthFailed(true)}
+        >
+          <GoogleAuthWatcher onAuthFailure={() => setGoogleAuthFailed(true)} />
+          <MapContent {...props} deviceLoc={deviceLoc} />
+        </APIProvider>
+      </GoogleMapErrorBoundary>
     </div>
   );
 }

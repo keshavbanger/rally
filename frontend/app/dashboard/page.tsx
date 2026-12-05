@@ -196,12 +196,13 @@ export default function DashboardPage() {
     }
 
     for (const n of recentNotifications) {
-      const sev = (n.severity || '').toUpperCase();
+      if (!n) continue;
+      const sev = String(n.severity || '').toUpperCase();
       items.push({
         id: `notif-${n.id}`,
-        title: n.title,
-        detail: n.message,
-        time: formatActivityTime(n.created_at),
+        title: String(n.title || 'Rally Update'),
+        detail: String(n.message || ''),
+        time: n.created_at ? formatActivityTime(n.created_at) : 'Recent',
         tone:
           sev === 'CRITICAL'
             ? 'critical'
@@ -214,13 +215,15 @@ export default function DashboardPage() {
     }
 
     for (const t of recentTrips) {
+      if (!t) continue;
       if (items.length >= 5) break;
-      const alreadyMentioned = items.some((i) => i.id.includes(t.trip_id));
+      const tripIdStr = String(t.trip_id || '');
+      const alreadyMentioned = tripIdStr ? items.some((i) => i.id.includes(tripIdStr)) : false;
       if (alreadyMentioned) continue;
       items.push({
-        id: `trip-${t.trip_id}`,
+        id: `trip-${tripIdStr || items.length}`,
         title: t.destination_name || t.name || 'Rally Trip',
-        detail: `${t.member_count} rider${t.member_count === 1 ? '' : 's'} · ${t.status}`,
+        detail: `${t.member_count ?? 0} rider${t.member_count === 1 ? '' : 's'} · ${t.status || 'COMPLETED'}`,
         time: t.ended_at
           ? formatActivityTime(t.ended_at)
           : t.started_at
