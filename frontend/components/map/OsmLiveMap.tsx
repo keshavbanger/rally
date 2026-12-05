@@ -701,6 +701,7 @@ export default function OsmLiveMap({
         id: currentInGroup?.id ?? 'me',
         name: currentInGroup?.name ?? 'You',
         isCurrentUser: true,
+        online: true,
         lat: deviceLoc.lat,
         lng: deviceLoc.lng,
         speedKmh: 0,
@@ -732,7 +733,9 @@ export default function OsmLiveMap({
 
       const liveMeta = livePositions.get(memberId);
       const isOutdated = liveMeta ? nowMs - liveMeta.updatedAt > 30_000 : false;
-      const isMemberOffline = !m.online || m.status === 'offline';
+      const isMemberOffline = m.isCurrentUser
+        ? (!m.online && !deviceLoc) || m.status === 'offline'
+        : !m.online || m.status === 'offline';
       const isMemberStale = !isMemberOffline && (m.status === 'stale' || Boolean(m.isLocationStale) || isOutdated);
       const style = STATUS_STYLE[m.status as keyof typeof STATUS_STYLE] || STATUS_STYLE.safe;
       const initial = (m.name || 'M').charAt(0).toUpperCase();

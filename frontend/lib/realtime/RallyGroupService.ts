@@ -1463,7 +1463,11 @@ class RallyGroupService implements GroupService {
         live?.status === 'ONLINE' ||
         dashboardEntry?.presence === 'ONLINE' ||
         updatedRecently ||
-        (isCurrent && isSocketConnected);
+        (isCurrent &&
+          !this.group?.paused &&
+          (isSocketConnected ||
+            this.connectionStatus === 'CONNECTING' ||
+            (typeof navigator !== 'undefined' && navigator.onLine && settingsService.get().location.sharing)));
 
       const prevMember = this.group?.members.find((prev) => prev.id === m.user_id);
       const liveLat = live?.latitude != null ? Number(live.latitude) : NaN;

@@ -562,7 +562,7 @@ function MapContent({
 
   // Show current-user marker
   const currentMember = effectiveMembers.find((m) => m.isCurrentUser);
-  const currentUserMarkers: { id: string; lat: number; lng: number; name: string; status: string; isCurrentUser: boolean; speedKmh?: number; headingDeg?: number }[] = (() => {
+  const currentUserMarkers: { id: string; lat: number; lng: number; name: string; status: string; online?: boolean; isCurrentUser: boolean; speedKmh?: number; headingDeg?: number }[] = (() => {
     if (currentMember && currentMember.lat !== 0 && currentMember.lng !== 0) {
       return [currentMember];
     }
@@ -573,6 +573,7 @@ function MapContent({
         lng: deviceLoc.lng,
         name: currentMember?.name ?? 'You',
         status: 'safe',
+        online: true,
         isCurrentUser: true,
       }];
     }
