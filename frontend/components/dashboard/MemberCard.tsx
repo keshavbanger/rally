@@ -1,14 +1,16 @@
 'use client';
 
 import { Crown, Navigation } from 'lucide-react';
+import { calculateDistanceMeters, formatRelativeDistance } from '@/lib/geo/distance';
 import type { Member } from '@/lib/mock/types';
 
 interface MemberCardProps {
   member: Member;
+  currentCoords?: { lat: number; lng: number } | null;
   onClick: () => void;
 }
 
-export default function MemberCard({ member, onClick }: MemberCardProps) {
+export default function MemberCard({ member, currentCoords, onClick }: MemberCardProps) {
   const isReady = member.arrivalStatus === 'ARRIVED' || member.arrivalStatus === 'READY';
   const badgeText =
     member.arrivalStatus === 'READY'
@@ -16,20 +18,37 @@ export default function MemberCard({ member, onClick }: MemberCardProps) {
       : member.arrivalStatus === 'ARRIVED'
         ? 'Arrived'
         : 'En Route';
-  const initials = member.name
-    .split(' ')
-    .map((p) => p[0])
-    .filter(Boolean)
-    .slice(0, 2)
-    .join('')
-    .toUpperCase() || '?';
+  const initials =
+    member.name
+      .split(' ')
+      .map((p) => p[0])
+      .filter(Boolean)
+      .slice(0, 2)
+      .join('')
+      .toUpperCase() || '?';
 
-  const distanceLabel =
-    member.distanceFromGroupM != null && member.distanceFromGroupM > 0
-      ? member.distanceFromGroupM >= 1000
-        ? `${(member.distanceFromGroupM / 1000).toFixed(1)} km away`
-        : `${Math.round(member.distanceFromGroupM)} m away`
-      : 'With convoy';
+  const hasMemberCoords = member.lat !== 0 || member.lng !== 0;
+  const hasCurrentCoords =
+    Boolean(currentCoords) && (currentCoords!.lat !== 0 || currentCoords!.lng !== 0);
+
+  const liveDistanceMeters =
+    !member.isCurrentUser && hasMemberCoords && hasCurrentCoords
+      ? calculateDistanceMeters(currentCoords!.lat, currentCoords!.lng, member.lat, member.lng)
+      : member.distanceFromGroupM != null && member.distanceFromGroupM > 0
+        ? Math.round(member.distanceFromGroupM)
+        : null;
+
+  const distanceLabel = member.isCurrentUser
+    ? 'Your location'
+    : !member.locationSharing
+      ? 'Location paused'
+      : member.isLocationStale
+        ? 'Stale GPS'
+        : liveDistanceMeters != null
+          ? formatRelativeDistance(liveDistanceMeters)
+          : hasMemberCoords
+            ? 'Live GPS'
+            : 'Waiting for GPS';
 
   return (
     <button
@@ -37,7 +56,7 @@ export default function MemberCard({ member, onClick }: MemberCardProps) {
       onClick={onClick}
       className="w-full text-left bg-[#121215] hover:bg-[#18181b] border border-white/[0.08] rounded-2xl p-4 flex items-center justify-between gap-3 transition-colors"
     >
-      {/* Left: Avatar + Name + Role/Status */}
+      {/* Left: Avatar + Name + Role/Distance */}
       <div className="flex items-center gap-3 min-w-0 flex-1">
         <div className="relative w-10 h-10 rounded-full bg-[#18181b] border border-white/[0.08] flex items-center justify-center shrink-0 text-xs font-semibold text-white">
           {member.role === 'Leader' ? (
@@ -69,7 +88,7 @@ export default function MemberCard({ member, onClick }: MemberCardProps) {
             )}
           </div>
           <div className="flex items-center gap-2 text-xs text-zinc-400 mt-0.5 truncate">
-            <span className="inline-flex items-center gap-1">
+            <span className="inline-flex items-center gap-1 shrink-0">
               <span
                 className={`w-1.5 h-1.5 rounded-full ${
                   member.online ? 'bg-[#10B981]' : 'bg-zinc-600'
@@ -78,8 +97,14 @@ export default function MemberCard({ member, onClick }: MemberCardProps) {
               {member.online ? 'Online' : member.lastSeen || 'Offline'}
             </span>
             <span className="text-zinc-600">·</span>
-            <span className={member.isLocationStale ? 'text-[#F59E0B] truncate' : 'truncate'}>
-              {member.locationSharing ? (member.isLocationStale ? 'Stale GPS' : distanceLabel) : 'No GPS'}
+            <span
+              className={
+                member.isLocationStale
+                  ? 'text-[#F59E0B] truncate'
+                  : 'text-zinc-300 font-medium truncate'
+              }
+            >
+              {distanceLabel}
             </span>
           </div>
         </div>

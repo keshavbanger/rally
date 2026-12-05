@@ -9,13 +9,25 @@ import type { Group } from '@/lib/mock/types';
  * localStorage. subscribe() triggers the service's lazy init (fetching
  * the caller's groups/trips) on first subscriber. */
 export function useGroup() {
-  const [group, setGroup] = useState<Group | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [group, setGroup] = useState<Group | null>(() => groupService.getCurrentGroup());
+  const [loading, setLoading] = useState<boolean>(() => groupService.getCurrentGroup() === null);
 
   useEffect(() => {
+    const current = groupService.getCurrentGroup();
+    if (current !== null) {
+      setGroup(current);
+      setLoading(false);
+    }
+
     const unsubscribe = groupService.subscribe((next) => {
       setGroup(next);
-      setLoading(false);
+      const stillInitializing =
+        typeof (groupService as any).isInitializing === 'function'
+          ? Boolean((groupService as any).isInitializing())
+          : false;
+      if (next !== null || !stillInitializing) {
+        setLoading(false);
+      }
     });
     return unsubscribe;
   }, []);

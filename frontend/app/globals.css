@@ -245,3 +245,24 @@
 ::-webkit-scrollbar-thumb:hover {
   background: hsl(var(--muted-foreground));
 }
+
+/* Dark tactical Google Maps InfoWindow theme */
+.gm-style .gm-style-iw-c {
+  background-color: #09090b !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  border-radius: 14px !important;
+  padding: 10px 12px !important;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.75) !important;
+}
+.gm-style .gm-style-iw-d {
+  overflow: auto !important;
+  background-color: transparent !important;
+}
+.gm-style .gm-style-iw-tc::after {
+  background: #09090b !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+}
+.gm-style .gm-ui-hover-effect {
+  filter: invert(1) brightness(1.4) !important;
+}

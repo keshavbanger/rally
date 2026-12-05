@@ -31,6 +31,7 @@
  */
 
 import { getCurrentAccessToken } from '@/lib/auth/AuthProvider';
+import { supabase } from '@/lib/supabase/client';
 import { getMe } from '@/lib/api/auth';
 import * as alertsApi from '@/lib/api/alerts';
 import * as analyticsApi from '@/lib/api/analytics';
@@ -82,6 +83,8 @@ function riskLevelFromBackend(level: string): RiskAssessment['level'] {
   return 'HIGH RISK';
 }
 
+const GROUP_CACHE_STORAGE_KEY = 'rally_cached_group_v1';
+
 class RallyGroupService implements GroupService {
   private group: Group | null = null;
   private listeners = new Set<(group: Group | null) => void>();
@@ -108,6 +111,42 @@ class RallyGroupService implements GroupService {
   private connectionStatus: ConnectionStatus = 'DISCONNECTED';
   private connectionListeners = new Set<(status: ConnectionStatus) => void>();
   private messageListeners = new Set<(message: ServerMessage) => void>();
+
+  constructor() {
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = window.localStorage.getItem(GROUP_CACHE_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as Group | null;
+          if (parsed && typeof parsed === 'object' && typeof parsed.id === 'string') {
+            this.group = parsed;
+          }
+        }
+      } catch {
+        this.group = null;
+      }
+
+      supabase.auth.onAuthStateChange((event, session) => {
+        if (event === 'SIGNED_OUT') {
+          void this.teardown();
+          return;
+        }
+        if (session?.access_token && !this.apiGroup && !this.initPromise) {
+          this.initPromise = this.init();
+        }
+      });
+    }
+  }
+
+  isInitializing(): boolean {
+    return Boolean(this.initPromise);
+  }
+
+  ensureInitialized(): void {
+    if (!this.apiGroup && !this.initPromise) {
+      this.initPromise = this.init();
+    }
+  }
 
   // ---- GroupService interface --------------------------------------
 
@@ -667,18 +706,19 @@ class RallyGroupService implements GroupService {
   subscribe(listener: (group: Group | null) => void): () => void {
     this.listeners.add(listener);
     // Always immediately deliver the current state to new subscribers —
-    // if the service already has a group (created/joined before navigation),
+    // if the service already has a group (cached or fetched),
     // the caller gets it synchronously without waiting for init() to finish.
     listener(this.group);
 
-    if (this.group) {
-      // Group already available: ensure refresh timer is running but don't
-      // re-run the expensive init() flow that would briefly null out the group.
+    if (this.group && this.apiGroup) {
+      // Live backend group already attached: ensure refresh timer is running
+      // without tearing down or nulling out the active session.
       if (!this.refreshTimer) {
         this.refreshTimer = setInterval(() => void this.refresh(), REFRESH_INTERVAL_MS);
       }
     } else if (!this.initPromise) {
-      // No group and no pending init: start one.
+      // Either no group yet, or only localStorage snapshot loaded — run init()
+      // to hydrate full live backend + WebSocket state cleanly.
       this.initPromise = this.init();
     }
     return () => this.listeners.delete(listener);
@@ -1697,12 +1737,24 @@ class RallyGroupService implements GroupService {
     this.routeLoadedForTrip = null;
     this.group = null;
     if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.removeItem(GROUP_CACHE_STORAGE_KEY);
+      } catch {}
       void import('@/lib/geo/locationStore').then(({ locationStore }) => locationStore.stopTracking()).catch(() => {});
     }
     this.emit();
   }
 
   private emit(): void {
+    if (typeof window !== 'undefined') {
+      try {
+        if (this.group) {
+          window.localStorage.setItem(GROUP_CACHE_STORAGE_KEY, JSON.stringify(this.group));
+        } else {
+          window.localStorage.removeItem(GROUP_CACHE_STORAGE_KEY);
+        }
+      } catch {}
+    }
     this.listeners.forEach((listener) => listener(this.group));
   }
 

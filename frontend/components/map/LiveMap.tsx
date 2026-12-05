@@ -38,6 +38,7 @@ import { LocateFixed, Plus, Minus, Maximize, Route as RouteIcon, AlertTriangle, 
 import type { AlertItem, Group } from '@/lib/mock/types';
 import type { MeetupCandidateRecommendation } from '@/lib/api/types';
 import { STATUS_STYLE } from '@/components/dashboard/status';
+import { calculateDistanceMeters, formatRelativeDistance } from '@/lib/geo/distance';
 import { hasGoogleMapsKey, GOOGLE_MAPS_API_KEY } from '@/lib/services/googleMaps';
 import { calculateRoute } from '@/lib/services/routing';
 import { rallyGroupService } from '@/lib/realtime/RallyGroupService';
@@ -88,7 +89,19 @@ interface LiveMapProps {
   focusLocation?: { lat: number; lng: number; zoom?: number; key?: string | number } | null;
 }
 
-// ─── Helpers ─────────────────────────────────────────────────────────────────
+// ─── Helpers & Clean Dark Map Styles ─────────────────────────────────────────
+
+const CLEAN_DARK_MAP_STYLES: google.maps.MapTypeStyle[] = [
+  { elementType: 'geometry', stylers: [{ color: '#18181b' }] },
+  { elementType: 'labels.text.stroke', stylers: [{ color: '#18181b' }] },
+  { elementType: 'labels.text.fill', stylers: [{ color: '#a1a1aa' }] },
+  { featureType: 'poi', stylers: [{ visibility: 'off' }] },
+  { featureType: 'poi.business', stylers: [{ visibility: 'off' }] },
+  { featureType: 'transit', stylers: [{ visibility: 'off' }] },
+  { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#27272a' }] },
+  { featureType: 'road.highway', elementType: 'geometry', stylers: [{ color: '#3f3f46' }] },
+  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#09090b' }] },
+];
 
 function useDeviceLocation(): google.maps.LatLngLiteral | null {
   const { location } = useLocation(false);
@@ -484,21 +497,56 @@ function MapContent({
     if (!bounds.isEmpty()) map.fitBounds(bounds, 60);
   }, [map, effectiveRouteAlts, routeSignature, deviceLoc, hasDestination, destLat, destLng, hasMeetup, meetupLat, meetupLng]);
 
-  // ── Fit bounds on first mount if no routes ────────────────────────────────
+  // ── Dynamic auto-bounds camera fit for active convoy & objectives ─────────
+
+  const lastAutoBoundsKeyRef = useRef<string>('');
+  const activeBoundsKey = useMemo(() => {
+    const memberCount = validMembers.length;
+    return [
+      memberCount,
+      hasMeetup ? `${meetupLat.toFixed(3)},${meetupLng.toFixed(3)}` : '0',
+      hasDestination ? `${destLat.toFixed(3)},${destLng.toFixed(3)}` : '0',
+    ].join('|');
+  }, [validMembers.length, hasMeetup, meetupLat, meetupLng, hasDestination, destLat, destLng]);
 
   useEffect(() => {
     if (!map) return;
+    if (effectiveRouteAlts.length > 0 && lastFittedRouteRef.current) return;
+    if (lastAutoBoundsKeyRef.current === activeBoundsKey) return;
+
     const bounds = new google.maps.LatLngBounds();
-    validMembers.forEach((m) => bounds.extend({ lat: m.lat, lng: m.lng }));
-    if (hasDestination) bounds.extend({ lat: destLat, lng: destLng });
-    if (deviceLoc) bounds.extend(deviceLoc);
-    if (!bounds.isEmpty() && bounds.getNorthEast()?.toString() !== bounds.getSouthWest()?.toString()) {
-      map.fitBounds(bounds, 70);
+    let points = 0;
+    validMembers.forEach((m) => {
+      if (m.lat && m.lng && (m.lat !== 0 || m.lng !== 0)) {
+        bounds.extend({ lat: m.lat, lng: m.lng });
+        points++;
+      }
+    });
+    if (hasMeetup) {
+      bounds.extend({ lat: meetupLat, lng: meetupLng });
+      points++;
+    }
+    if (hasDestination) {
+      bounds.extend({ lat: destLat, lng: destLng });
+      points++;
+    }
+    if (deviceLoc && points === 0) {
+      bounds.extend(deviceLoc);
+      points++;
+    }
+
+    lastAutoBoundsKeyRef.current = activeBoundsKey;
+
+    if (points >= 2 && !bounds.isEmpty() && bounds.getNorthEast()?.toString() !== bounds.getSouthWest()?.toString()) {
+      map.fitBounds(bounds, { top: 75, bottom: 185, left: 40, right: 40 });
+    } else if (points === 1) {
+      map.setCenter(bounds.getCenter());
+      map.setZoom(15);
     } else {
       map.setCenter(center);
-      map.setZoom(15);
+      map.setZoom(hasRealCenter ? 15 : 5);
     }
-  }, [map]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [map, activeBoundsKey, validMembers, hasMeetup, meetupLat, meetupLng, hasDestination, destLat, destLng, deviceLoc, effectiveRouteAlts.length, center, hasRealCenter]);
 
   // ── Auto-pan to device location the first time GPS resolves ──────────────
 
@@ -588,8 +636,10 @@ function MapContent({
         defaultZoom={hasRealCenter ? 15 : 5}
         mapId="rally-live-map"
         disableDefaultUI
+        clickableIcons={false}
         gestureHandling="greedy"
         style={{ width: '100%', height: '100%' }}
+        styles={layerMode === 'dark' ? CLEAN_DARK_MAP_STYLES : undefined}
         colorScheme="DARK"
       />
 
@@ -620,8 +670,10 @@ function MapContent({
           </div>
           {activePopup === 'dest' && (
             <InfoWindow onClose={() => setActivePopup(null)} position={{ lat: destLat, lng: destLng }}>
-              <div style={{ color: '#000', fontSize: 12, fontWeight: 700 }}>🏁 {destName}</div>
-              <div style={{ color: '#0284C7', fontSize: 11, fontWeight: 600 }}>Stage 2: Final Destination</div>
+              <div className="bg-zinc-950 text-white space-y-0.5 min-w-[140px]">
+                <div className="text-xs font-semibold text-white">{destName}</div>
+                <div className="text-[11px] font-medium text-[#0EA5E9]">Final Destination</div>
+              </div>
             </InfoWindow>
           )}
         </AdvancedMarker>
@@ -635,21 +687,23 @@ function MapContent({
         >
           <div className="relative flex flex-col items-center cursor-pointer group">
             <div className="mb-1.5 px-2.5 py-1 rounded-md bg-black/95 border border-amber-500/70 text-[10px] font-extrabold whitespace-nowrap shadow-lg text-center">
-              <div className="text-amber-400 tracking-wide">📍 STAGE 1: MEETUP POINT</div>
+              <div className="text-amber-400 tracking-wide">STAGE 1: MEETUP</div>
               <div className="text-[#F59E0B] font-bold">{meetupName}</div>
             </div>
             <div className="relative flex items-center justify-center">
               <span className="absolute inline-flex h-10 w-10 rounded-full bg-amber-400/40 animate-ping duration-1000" />
               <div className="relative w-9 h-9 rounded-full bg-amber-500 border-2 border-white flex items-center justify-center shadow-[0_0_18px_rgba(245,158,11,0.85)]">
-                <span className="text-sm">🚩</span>
+                <MapPin className="w-4 h-4 text-black" />
               </div>
             </div>
           </div>
           {activePopup === 'meetup' && (
             <InfoWindow onClose={() => setActivePopup(null)} position={{ lat: meetupLat, lng: meetupLng }}>
-              <div style={{ color: '#000', fontSize: 12, fontWeight: 700 }}>{meetupName}</div>
-              <div style={{ color: '#D97706', fontSize: 11, fontWeight: 600, maxWidth: 220 }}>
-                🚩 Assembly Point: All members must gather and check in here before rolling out.
+              <div className="bg-zinc-950 text-white space-y-1 max-w-[220px]">
+                <div className="text-xs font-semibold text-white">{meetupName}</div>
+                <div className="text-[11px] text-[#F59E0B]">
+                  Assembly Hub: Members gather and mark Ready before rolling out.
+                </div>
               </div>
             </InfoWindow>
           )}
@@ -676,10 +730,10 @@ function MapContent({
             </div>
             {activePopup === `cand-${cand.id}` && (
               <InfoWindow onClose={() => setActivePopup(null)} position={{ lat: cand.latitude, lng: cand.longitude }}>
-                <div style={{ color: '#000', fontSize: 12, fontWeight: 700 }}>
-                  #{idx + 1} {cand.name}
+                <div className="bg-zinc-950 text-white space-y-0.5 max-w-[200px]">
+                  <div className="text-xs font-semibold text-white">#{idx + 1} {cand.name}</div>
+                  <div className="text-[11px] text-zinc-400">{cand.address}</div>
                 </div>
-                <div style={{ color: '#555', fontSize: 11 }}>{cand.address}</div>
               </InfoWindow>
             )}
           </AdvancedMarker>
@@ -713,8 +767,10 @@ function MapContent({
             </div>
             {activePopup === `stop-${idx}` && (
               <InfoWindow onClose={() => setActivePopup(null)} position={{ lat: wp.lat, lng: wp.lng }}>
-                <div style={{ color: '#000', fontSize: 12, fontWeight: 700 }}>Stop {stopNum}: {wp.name || 'Intermediate Stop'}</div>
-                <div style={{ color: '#00C2FF', fontSize: 11, fontWeight: 600 }}>Waypoint</div>
+                <div className="bg-zinc-950 text-white space-y-0.5">
+                  <div className="text-xs font-semibold text-white">Stop {stopNum}: {wp.name || 'Intermediate Stop'}</div>
+                  <div className="text-[11px] text-[#0EA5E9]">Waypoint</div>
+                </div>
               </InfoWindow>
             )}
           </AdvancedMarker>
@@ -734,8 +790,10 @@ function MapContent({
             <div style={{ width: 22, height: 22, borderRadius: 6, background: '#F59E0B', border: '2px solid #0A0A0A', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#0A0A0A', fontSize: 13, fontWeight: 900, boxShadow: '0 0 8px rgba(245,158,11,0.7)' }}>!</div>
             {activePopup === `alert-${a.id}` && (
               <InfoWindow onClose={() => setActivePopup(null)} position={{ lat: m.lat + 0.0008, lng: m.lng + 0.0008 }}>
-                <div style={{ color: '#000', fontSize: 12, fontWeight: 600 }}>{a.message}</div>
-                <div style={{ color: '#888', fontSize: 11 }}>{a.detail}</div>
+                <div className="bg-zinc-950 text-white space-y-0.5 max-w-[200px]">
+                  <div className="text-xs font-semibold text-[#F59E0B]">{a.message}</div>
+                  <div className="text-[11px] text-zinc-400">{a.detail}</div>
+                </div>
               </InfoWindow>
             )}
           </AdvancedMarker>
@@ -751,28 +809,34 @@ function MapContent({
         >
           <div className="relative flex flex-col items-center cursor-pointer">
             <div className="mb-1 px-2 py-0.5 rounded-full bg-black/90 border border-[#FFB703]/60 text-[#FFB703] text-[10px] font-bold whitespace-nowrap shadow-md">
-              {pin.emoji || '📍'} {pin.label}
+              {pin.label}
             </div>
-            <div className="w-7 h-7 rounded-full bg-[#FFB703] border-2 border-white flex items-center justify-center text-xs shadow-lg">
-              {pin.emoji || '📍'}
+            <div className="w-7 h-7 rounded-full bg-[#FFB703] border-2 border-white flex items-center justify-center text-xs text-black font-bold shadow-lg">
+              P
             </div>
           </div>
           {activePopup === `pin-${pin.id}` && (
             <InfoWindow onClose={() => setActivePopup(null)} position={{ lat: pin.lat, lng: pin.lng }}>
-              <div style={{ color: '#000', fontSize: 12, fontWeight: 700 }}>{pin.emoji || '📍'} {pin.label}</div>
-              {pin.userName && <div style={{ color: '#555', fontSize: 11 }}>Dropped by {pin.userName}</div>}
+              <div className="bg-zinc-950 text-white space-y-0.5">
+                <div className="text-xs font-semibold text-white">{pin.label}</div>
+                {pin.userName && <div className="text-[11px] text-zinc-400">Dropped by {pin.userName}</div>}
+              </div>
             </InfoWindow>
           )}
         </AdvancedMarker>
       ))}
 
-      {/* ── Member markers (Vehicle Puck + Heading Chevron + Leader Crown) ── */}
+      {/* ── Member markers (Vehicle Puck + Heading Chevron + Distance Badge) */}
       {map && [...currentUserMarkers, ...effectiveMembers.filter((m) => !m.isCurrentUser)].map((m: any) => {
         const style = STATUS_STYLE[m.status as keyof typeof STATUS_STYLE] || STATUS_STYLE.safe;
         const initial = (m.name || 'Y').charAt(0).toUpperCase();
         const headingDeg = typeof m.headingDeg === 'number' && Number.isFinite(m.headingDeg) ? m.headingDeg : 0;
         const isLeaderRole = m.role === 'Leader';
         const speedKmh = typeof m.speedKmh === 'number' && Number.isFinite(m.speedKmh) ? Math.max(0, Math.round(m.speedKmh)) : 0;
+        const myCoords =
+          currentMember && (currentMember.lat !== 0 || currentMember.lng !== 0)
+            ? { lat: currentMember.lat, lng: currentMember.lng }
+            : deviceLoc;
 
         if (m.isCurrentUser) {
           // Distinct pulsing vehicle puck for the current user
@@ -813,25 +877,20 @@ function MapContent({
                 }}>
                   {initial}
                 </div>
-                {isLeaderRole && (
-                  <div style={{ position: 'absolute', top: -6, right: -2, fontSize: 12 }}>👑</div>
-                )}
-                <div style={{
-                  position: 'absolute', bottom: -17, left: '50%',
-                  transform: 'translateX(-50%)',
-                  fontSize: 9, fontWeight: 800, color: '#00E676',
-                  background: 'rgba(0,0,0,0.9)', padding: '1px 5px', borderRadius: 999,
-                  border: '1px solid rgba(0,230,118,0.5)', whiteSpace: 'nowrap',
-                }}>
+                <div className="absolute -bottom-5 bg-black/90 border border-[#10B981]/50 text-[#10B981] text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-full shadow-md whitespace-nowrap">
                   YOU · {speedKmh} km/h
                 </div>
               </div>
               {activePopup === `member-${m.id}` && (
                 <InfoWindow onClose={() => setActivePopup(null)} position={{ lat: m.lat, lng: m.lng }}>
-                  <div style={{ color: '#000', fontSize: 12, fontWeight: 700 }}>
-                    {isLeaderRole ? '👑 ' : ''}{m.name || 'You'} <span style={{ color: '#888', fontWeight: 400, fontSize: 10 }}>(You)</span>
+                  <div className="bg-zinc-950 text-white space-y-0.5 min-w-[140px]">
+                    <div className="text-xs font-semibold text-white">
+                      {m.name || 'You'} <span className="text-zinc-400 font-normal text-[10px]">(You)</span>
+                    </div>
+                    <div className="text-[11px] font-medium text-[#10B981]">
+                      Live GPS · {speedKmh} km/h
+                    </div>
                   </div>
-                  <div style={{ color: '#059669', fontSize: 11, fontWeight: 600 }}>Live GPS · {speedKmh} km/h</div>
                 </InfoWindow>
               )}
             </AdvancedMarker>
@@ -841,6 +900,19 @@ function MapContent({
         const isMemberStale = !isMemberOffline && (m.status === 'stale' || Boolean(m.isLocationStale));
         const displayFirst = (m.name || 'Member').split(' ')[0];
         const puckColor = isLeaderRole ? '#FFB703' : style.hex;
+        const distanceMeters =
+          myCoords && (m.lat !== 0 || m.lng !== 0)
+            ? calculateDistanceMeters(myCoords.lat, myCoords.lng, m.lat, m.lng)
+            : null;
+        const relativeDistLabel = distanceMeters != null ? formatRelativeDistance(distanceMeters) : null;
+        const markerBadgeText = isMemberOffline
+          ? `${displayFirst} · Offline`
+          : relativeDistLabel
+            ? `${displayFirst} · ${relativeDistLabel}`
+            : speedKmh > 0
+              ? `${displayFirst} · ${speedKmh} km/h`
+              : displayFirst;
+
         return (
           <AdvancedMarker
             key={m.id}
@@ -893,36 +965,24 @@ function MapContent({
               }}>
                 {initial}
               </div>
-              {isLeaderRole && (
-                <div style={{ position: 'absolute', top: -7, right: -2, fontSize: 11 }}>👑</div>
-              )}
-              <div style={{
-                position: 'absolute',
-                bottom: -17,
-                left: '50%',
-                transform: 'translateX(-50%)',
-                fontSize: 9,
-                fontWeight: 800,
-                color: isMemberOffline ? '#94A3B8' : puckColor,
-                background: '#0B0F19',
-                padding: '1px 5px',
-                borderRadius: 999,
-                border: `1px solid ${isMemberOffline ? '#94A3B8' : puckColor}`,
-                whiteSpace: 'nowrap',
-              }}>
-                {displayFirst}{isMemberOffline ? ' · Offline' : speedKmh > 0 ? ` · ${speedKmh} km/h` : isMemberStale ? ' · Stale' : ''}
+              <div className="absolute -bottom-5 bg-black/90 border border-white/20 text-white text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-full shadow-md whitespace-nowrap">
+                {markerBadgeText}
               </div>
             </div>
             {activePopup === `member-${m.id}` && (
               <InfoWindow onClose={() => setActivePopup(null)} position={{ lat: m.lat, lng: m.lng }}>
-                <div style={{ color: '#000', fontSize: 12, fontWeight: 700 }}>
-                  {m.name || 'Member'}
-                </div>
-                <div style={{ color: isMemberOffline ? '#64748B' : '#111', fontSize: 11 }}>
-                  {isMemberOffline ? `Offline · Last seen ${m.lastSeen || 'Recently'}` : `Online · ${m.speedKmh ?? 0} km/h`}
-                </div>
-                <div style={{ color: isMemberStale ? '#D97706' : '#666', fontSize: 10 }}>
-                  GPS: {m.locationAgeLabel || (isMemberStale ? 'Stale' : 'Live')}
+                <div className="bg-zinc-950 text-white space-y-0.5 min-w-[150px]">
+                  <div className="text-xs font-semibold text-white">
+                    {m.name || 'Member'}
+                  </div>
+                  <div className="text-[11px] text-zinc-300">
+                    {isMemberOffline
+                      ? `Offline · Last seen ${m.lastSeen || 'Recently'}`
+                      : `${speedKmh} km/h${relativeDistLabel ? ` · ${relativeDistLabel}` : ''}`}
+                  </div>
+                  <div className={`text-[10px] ${isMemberStale ? 'text-[#F59E0B]' : 'text-zinc-400'}`}>
+                    GPS: {m.locationAgeLabel || (isMemberStale ? 'Stale' : 'Live')}
+                  </div>
                 </div>
               </InfoWindow>
             )}

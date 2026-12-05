@@ -53,13 +53,29 @@ class RestGroupService implements GroupService {
         }
       }
       
-      // Initialize connection and fetch user ID
-      supabase.auth.getUser().then(({ data }) => {
-        if (data.user) {
-          this.currentUserId = data.user.id;
+      // Initialize connection, fetch user ID, and cold-start hydrate active group if cache is empty
+      supabase.auth.getSession().then(({ data }) => {
+        if (data.session?.user) {
+          this.currentUserId = data.session.user.id;
         }
         if (this.group) {
           this.connectWebSocket(this.group.id);
+        } else if (data.session) {
+          fetchApi('/groups')
+            .then((groups: any[]) => {
+              const active = Array.isArray(groups)
+                ? groups.find((g) => g.status === 'ACTIVE' || g.session_status === 'ACTIVE')
+                : null;
+              if (active) {
+                this.fetchFullGroupState(active.id)
+                  .then((full) => {
+                    this.setGroup(full);
+                    this.connectWebSocket(full.id);
+                  })
+                  .catch(() => {});
+              }
+            })
+            .catch(() => {});
         }
       });
     }
@@ -347,6 +363,8 @@ class RestGroupService implements GroupService {
 
   subscribe(listener: (group: Group | null) => void): () => void {
     this.listeners.add(listener);
+    // Immediately deliver current state to prevent empty initial renders
+    listener(this.group);
     return () => this.listeners.delete(listener);
   }
 

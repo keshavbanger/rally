@@ -17,11 +17,13 @@ import RequireGroup from '@/components/dashboard/RequireGroup';
 import MemberCard from '@/components/dashboard/MemberCard';
 import ConfirmModal from '@/components/dashboard/ConfirmModal';
 import TransferLeadershipModal from '@/components/dashboard/TransferLeadershipModal';
+import { useLocation } from '@/hooks/useLocation';
 import { groupService } from '@/lib/group/groupService';
 import type { Group, Member } from '@/lib/mock/types';
 
 function MembersContent({ group }: { group: Group }) {
   const router = useRouter();
+  const { location } = useLocation(false);
   const [copied, setCopied] = useState(false);
   const [selectedMember, setSelectedMember] = useState<Member | null>(null);
   const [showInviteModal, setShowInviteModal] = useState(false);
@@ -36,6 +38,12 @@ function MembersContent({ group }: { group: Group }) {
   const isLeader = me?.role === 'Leader';
   const onlineCount = group.members.filter((m) => m.online).length;
   const otherMembers = group.members.filter((m) => !m.isCurrentUser);
+  const currentCoords =
+    me && (me.lat !== 0 || me.lng !== 0)
+      ? { lat: me.lat, lng: me.lng }
+      : location
+        ? { lat: location.latitude, lng: location.longitude }
+        : null;
 
   const copyCode = async () => {
     try {
@@ -121,6 +129,7 @@ function MembersContent({ group }: { group: Group }) {
             <MemberCard
               key={member.id}
               member={member}
+              currentCoords={currentCoords}
               onClick={() => setSelectedMember(member)}
             />
           ))}

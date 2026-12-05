@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import type { Group } from '@/lib/mock/types';
 import type { GpsStatus } from '@/hooks/useLocation';
+import { calculateDistanceMeters, formatRelativeDistance } from '@/lib/geo/distance';
 
 export type QuickActionKind = 'fuel_stop' | 'hazard_flat' | 'quick_break' | 'drop_pin';
 
@@ -27,6 +28,7 @@ export interface MobileBottomSheetProps {
   onExpandedChange: (expanded: boolean) => void;
   isLeader: boolean;
   currentSpeedKmh: number;
+  currentCoords?: { lat: number; lng: number } | null;
   onMarkArrived: () => void | Promise<void>;
   onMarkReady?: () => void | Promise<void>;
   onStartTrip: () => void | Promise<void>;
@@ -48,6 +50,7 @@ export default function MobileBottomSheet({
   onExpandedChange,
   isLeader,
   currentSpeedKmh,
+  currentCoords,
   onMarkArrived,
   onMarkReady,
   onStartTrip,
@@ -85,6 +88,36 @@ export default function MobileBottomSheet({
     : hasDestination
       ? group.destination
       : 'No Route Set';
+
+  const myLiveCoords =
+    currentCoords && (currentCoords.lat !== 0 || currentCoords.lng !== 0)
+      ? currentCoords
+      : currentMember && (currentMember.lat !== 0 || currentMember.lng !== 0)
+        ? { lat: currentMember.lat, lng: currentMember.lng }
+        : null;
+
+  const otherDistances = myLiveCoords
+    ? group.members
+        .filter((m) => !m.isCurrentUser && (m.lat !== 0 || m.lng !== 0))
+        .map((m) => ({
+          id: m.id,
+          firstName: (m.name || 'Rider').split(' ')[0],
+          meters: calculateDistanceMeters(myLiveCoords.lat, myLiveCoords.lng, m.lat, m.lng),
+        }))
+    : [];
+
+  const farthestOther =
+    otherDistances.length > 0
+      ? otherDistances.reduce((max, cur) => (cur.meters > max.meters ? cur : max), otherDistances[0])
+      : null;
+
+  const separationText = farthestOther
+    ? farthestOther.meters < 20
+      ? otherDistances.length === 1
+        ? `${farthestOther.firstName} · Right with you`
+        : 'All riders together'
+      : `${farthestOther.firstName} · ${formatRelativeDistance(farthestOther.meters)}`
+    : null;
 
   const stageLabel = isTripActive
     ? 'Live Convoy Ride'
@@ -279,6 +312,11 @@ export default function MobileBottomSheet({
                   {group.trip.distanceKm.toFixed(1)} km · ~{group.trip.durationMin} min
                 </p>
               )}
+              {separationText && (
+                <p className="text-xs text-zinc-300 font-medium truncate mt-0.5">
+                  {separationText}
+                </p>
+              )}
             </div>
           </div>
 
@@ -471,6 +509,10 @@ export default function MobileBottomSheet({
                       ? 'Arrived'
                       : 'En Route';
                 const hasCoords = member.lat !== 0 || member.lng !== 0;
+                const memberDistMeters =
+                  !member.isCurrentUser && myLiveCoords && hasCoords
+                    ? calculateDistanceMeters(myLiveCoords.lat, myLiveCoords.lng, member.lat, member.lng)
+                    : null;
                 return (
                   <div
                     key={member.id}
@@ -482,15 +524,24 @@ export default function MobileBottomSheet({
                           member.online ? 'bg-[#10B981]' : 'bg-zinc-600'
                         }`}
                       />
-                      <span className="text-sm font-medium text-white truncate">
-                        {member.name}
-                      </span>
-                      {member.role === 'Leader' && (
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-white/[0.06] text-[10px] font-medium text-zinc-300 shrink-0">
-                          <Crown className="w-2.5 h-2.5 text-[#F59E0B]" />
-                          Lead
-                        </span>
-                      )}
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-sm font-medium text-white truncate">
+                            {member.name}
+                          </span>
+                          {member.role === 'Leader' && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-white/[0.06] text-[10px] font-medium text-zinc-300 shrink-0">
+                              <Crown className="w-2.5 h-2.5 text-[#F59E0B]" />
+                              Lead
+                            </span>
+                          )}
+                        </div>
+                        {memberDistMeters != null && (
+                          <p className="text-[11px] text-zinc-400 truncate">
+                            {formatRelativeDistance(memberDistMeters)}
+                          </p>
+                        )}
+                      </div>
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">

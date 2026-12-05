@@ -313,6 +313,13 @@ export default function LiveTripPage() {
           onExpandedChange={setSheetExpanded}
           isLeader={isLeader}
           currentSpeedKmh={currentSpeedKmh}
+          currentCoords={
+            location
+              ? { lat: location.latitude, lng: location.longitude }
+              : currentMember && (currentMember.lat !== 0 || currentMember.lng !== 0)
+                ? { lat: currentMember.lat, lng: currentMember.lng }
+                : null
+          }
           onMarkArrived={handleMarkArrived}
           onMarkReady={handleMarkReady}
           onStartTrip={handleStartTrip}

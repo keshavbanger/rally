@@ -43,6 +43,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setLoading(false);
       if (data.session) {
         settingsService.syncWithBackend().catch(() => {});
+        rallyGroupService.ensureInitialized();
       }
     });
 
@@ -56,6 +57,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setLoading(false);
       if (newSession) {
         settingsService.syncWithBackend().catch(() => {});
+        rallyGroupService.ensureInitialized();
       }
     });
 

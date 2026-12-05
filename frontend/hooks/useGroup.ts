@@ -38,7 +38,9 @@ export function useGroup(): {
 
     const unsub = rallyGroupService.subscribe((g) => {
       setGroup(g);
-      setLoading(false);
+      if (g !== null || !rallyGroupService.isInitializing()) {
+        setLoading(false);
+      }
     });
 
     // Safety: if nothing is found after 6 seconds, stop showing spinner
