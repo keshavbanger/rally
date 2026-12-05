@@ -4,8 +4,8 @@ import { createClient } from '@supabase/supabase-js';
 import WebSocket from 'ws';
 import { chromium } from 'playwright';
 
-const API_BASE = 'http://127.0.0.1:8000/api/v1';
-const WS_BASE = 'ws://127.0.0.1:8000/api/v1';
+const API_BASE = 'http://127.0.0.1:8001/api/v1';
+const WS_BASE = 'ws://127.0.0.1:8001/api/v1';
 const WEB_BASE = 'http://127.0.0.1:3000';
 
 function parseEnvFile(filePath) {
@@ -287,7 +287,9 @@ async function main() {
     }));
   };
 
-  sendLoc(wsA, USERS.A.lat, USERS.A.lng);
+  await sleep(200);
+    sendLoc(wsA, USERS.A.lat, USERS.A.lng);
+    await sleep(200);
   sendLoc(wsB, USERS.B.lat, USERS.B.lng);
   sendLoc(wsC, USERS.C.lat, USERS.C.lng);
   await sleep(2500);

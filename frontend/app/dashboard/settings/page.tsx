@@ -7,9 +7,11 @@ import { Check, ChevronRight, LogOut, Route as RouteIcon, Volume2, X } from 'luc
 import { createPortal } from 'react-dom';
 import Toggle from '@/components/dashboard/Toggle';
 import RequireAuth from '@/components/dashboard/RequireAuth';
+import TransferLeadershipModal from '@/components/dashboard/TransferLeadershipModal';
 import { useGroup } from '@/hooks/useGroup';
 import { useSettings } from '@/lib/settings/useSettings';
 import { groupService } from '@/lib/group/groupService';
+import { locationStore } from '@/lib/geo/locationStore';
 import { supabase } from '@/lib/supabase';
 import { updateMe } from '@/lib/api/auth';
 import { playChime } from '@/lib/audio/alertSound';
@@ -27,6 +29,11 @@ export default function SettingsPage() {
   const [editName, setEditName] = useState('');
   const [editError, setEditError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [showTransferModal, setShowTransferModal] = useState(false);
+
+  const me = group?.members.find((m) => m.isCurrentUser);
+  const isLeader = me?.role === 'Leader';
+  const otherMembers = group?.members.filter((m) => !m.isCurrentUser) ?? [];
 
   useEffect(() => {
     supabase.auth.getUser().then(({ data: { user } }) => {
@@ -43,15 +50,35 @@ export default function SettingsPage() {
   };
 
   const handleLogout = async () => {
+    locationStore.stopTracking();
     await supabase.auth.signOut();
-    groupService.leaveGroup();
+    if (!(isLeader && otherMembers.length > 0)) {
+      groupService.leaveGroup();
+    } else {
+      await (groupService as any).teardown?.();
+    }
     router.push('/login');
   };
 
   const handleLeaveConvoy = async () => {
+    if (isLeader && otherMembers.length > 0) {
+      setShowTransferModal(true);
+      return;
+    }
     await groupService.leaveGroup();
     showToast('Left convoy');
     router.push('/dashboard');
+  };
+
+  const handleTransferLeadership = async (newLeaderId: string, leaveAfter: boolean) => {
+    await (groupService as any).transferLeadership(newLeaderId);
+    if (leaveAfter) {
+      await groupService.leaveGroup();
+      showToast('Leadership transferred & left convoy');
+      router.push('/dashboard');
+    } else {
+      showToast('Leadership transferred');
+    }
   };
 
   const handleSaveProfile = async () => {
@@ -187,6 +214,11 @@ export default function SettingsPage() {
                   checked={settings.location.sharing}
                   onChange={(v) => {
                     update({ location: { ...settings.location, sharing: v } });
+                    if (v) {
+                      locationStore.startTracking();
+                    } else {
+                      locationStore.stopTracking();
+                    }
                     showToast(v ? 'Location sharing enabled' : 'Location sharing paused');
                   }}
                   label="Location Sharing"
@@ -467,6 +499,17 @@ export default function SettingsPage() {
               </div>
             </div>
           </div>
+        )}
+
+        {/* Transfer Leadership Modal (when leader tries to leave with other riders) */}
+        {group && (
+          <TransferLeadershipModal
+            isOpen={showTransferModal}
+            onClose={() => setShowTransferModal(false)}
+            members={group.members}
+            onTransfer={handleTransferLeadership}
+            isLeavingFlow={true}
+          />
         )}
 
         {/* Toast Portal */}

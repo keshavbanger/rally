@@ -26,6 +26,8 @@ export function createGroup(input: {
   meetup_longitude?: number;
   join_code?: string;
   max_members?: number;
+  category?: string;
+  departure_at?: string;
 }): Promise<ApiGroup> {
   return api.post<ApiGroup>('/groups', input);
 }

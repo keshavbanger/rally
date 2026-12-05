@@ -4,6 +4,7 @@ import type { LocationData } from '@/types/location';
 import type { LocationCreate } from '@/lib/api/types';
 import { api } from '@/lib/api/client';
 import { rallyGroupServiceLocation } from '@/lib/realtime/RallyGroupService';
+import { settingsService } from '@/lib/mock/settingsService';
 import {
   enqueueLocation,
   getQueuedLocations,
@@ -174,7 +175,7 @@ class LocationStore {
         error: this.state.errorType === 'permission_denied' ? null : this.state.error,
         errorType: this.state.errorType === 'permission_denied' ? null : this.state.errorType,
       });
-      if (!this.userStopped && !this.state.isTracking) {
+      if (!this.userStopped && !this.state.isTracking && settingsService.get().location.sharing) {
         this.startTracking();
       }
     } else if (perm === 'denied') {
@@ -229,10 +230,27 @@ class LocationStore {
 
   startTrackingIfAllowed(): void {
     this.ensureInitialized();
-    if (this.userStopped || this.state.isTracking) return;
+    if (this.userStopped || this.state.isTracking || !settingsService.get().location.sharing) return;
     if (this.state.permissionState === 'granted') {
       this.startTracking();
     }
+  }
+
+  requestPreviewLocation(): void {
+    this.ensureInitialized();
+    if (this.state.location || typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+      return;
+    }
+    if (!settingsService.get().location.sharing) return;
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        this.handlePosition(pos);
+      },
+      () => {
+        // Non-blocking for dashboard preview
+      },
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 }
+    );
   }
 
   private handlePosition(position: GeolocationPosition): void {
@@ -341,6 +359,9 @@ class LocationStore {
   }
 
   private dispatchLocationUpdate(loc: LocationData): void {
+    if (!settingsService.get().location.sharing) {
+      return;
+    }
     const now = Date.now();
     const elapsedMs = now - this.lastSentAt;
     const minIntervalMs = getAdaptiveIntervalMs(loc.speed);
@@ -397,8 +418,10 @@ class LocationStore {
     }
   }
 
-  stopTracking(): void {
-    this.userStopped = true;
+  stopTracking(manual: boolean = false): void {
+    if (manual) {
+      this.userStopped = true;
+    }
     this.clearWatch();
     this.setState({
       isTracking: false,

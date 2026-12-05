@@ -60,6 +60,18 @@ export interface RouteWaypoint {
 
 import type { ApiSOSEvent, DashboardGroupHealth } from '../api/types';
 
+export interface DroppedPin {
+  id: string;
+  userId?: string;
+  userName?: string;
+  action?: string;
+  label: string;
+  emoji?: string;
+  lat: number;
+  lng: number;
+  createdAt?: number;
+}
+
 export interface Group {
   id: string;
   name: string;
@@ -68,15 +80,19 @@ export interface Group {
   destinationLng: number;
   journeyMode?: 'MEETUP_FIRST' | 'DIRECT_DESTINATION';
   sessionStatus?: 'CREATED' | 'MEETUP' | 'READY' | 'ACTIVE' | 'PAUSED' | 'COMPLETED' | 'ARCHIVED';
+  tripStatus?: 'CREATED' | 'ACTIVE' | 'COMPLETED' | 'CANCELLED' | null;
   meetupName?: string | null;
   meetupLat?: number | null;
   meetupLng?: number | null;
   maxMembers: number;
+  category?: string | null;
+  departureAt?: string | null;
   joinCode: string;
   createdAt: number;
   members: Member[];
   alerts: AlertItem[];
   activeSOS?: ApiSOSEvent[];
+  droppedPins?: DroppedPin[];
   groupHealth?: DashboardGroupHealth | null;
   route: RouteWaypoint[];
   waypoints?: Array<{ name?: string; lat: number; lng: number; order?: number }>;
@@ -94,6 +110,8 @@ export interface CreateGroupInput {
   meetupLat?: number;
   meetupLng?: number;
   joinCode?: string;
+  category?: string;
+  departureAt?: string;
 }
 
 export interface TripEvent {

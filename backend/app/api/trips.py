@@ -14,7 +14,8 @@ from app.core.redis import get_redis
 from app.dependencies.auth import get_current_user_id
 from app.dependencies.group import require_group_member
 from app.dependencies.trip import require_trip_creator_or_leader, require_trip_member, verify_trip_leader
-from app.models.enums import TripStatus
+from app.models.enums import SessionStatus, TripStatus
+from app.models.group import Group
 from app.models.group_member import GroupMember
 from app.models.trip import Trip
 from app.notifications import service as notification_service
@@ -121,6 +122,14 @@ async def start_trip_endpoint(
     no-op when there's nothing to activate)."""
     updated = await run_in_threadpool(trip_service.start_trip, db, trip, data)
     await run_in_threadpool(route_service.activate_route_sync, db, updated.id)
+
+    def _sync_group_session_active() -> None:
+        grp = db.get(Group, updated.group_id)
+        if grp and grp.session_status in (SessionStatus.CREATED, SessionStatus.MEETUP, SessionStatus.READY):
+            grp.session_status = SessionStatus.ACTIVE
+            db.commit()
+
+    await run_in_threadpool(_sync_group_session_active)
     await run_in_threadpool(
         notification_service.notify_group_safely,
         db, group_id=updated.group_id, type="TRIP_STARTED", title="Trip started",
@@ -155,6 +164,14 @@ async def end_trip_endpoint(
     generating it is logged and swallowed, never raised here."""
     updated = await run_in_threadpool(trip_service.end_trip, db, trip)
     await run_in_threadpool(route_service.complete_route_sync, db, updated.id)
+
+    def _reset_group_session_after_trip() -> None:
+        grp = db.get(Group, updated.group_id)
+        if grp and grp.session_status in (SessionStatus.ACTIVE, SessionStatus.PAUSED):
+            grp.session_status = SessionStatus.CREATED
+            db.commit()
+
+    await run_in_threadpool(_reset_group_session_after_trip)
     await run_in_threadpool(generate_snapshot_safely, db, updated)
     await run_in_threadpool(
         notification_service.notify_group_safely,
@@ -197,7 +214,9 @@ async def _stop_live_tracking(trip: Trip) -> None:
 
     trip_id_str = str(trip.id)
     try:
-        await publish_event(redis, trip_id_str, build_trip_ended(trip.id, trip.status.value))
+        ended_frame = build_trip_ended(trip.id, trip.status.value)
+        await publish_event(redis, trip_id_str, ended_frame)
+        await publish_event(redis, f"group:{trip.group_id}", ended_frame)
         active_user_ids = await run_in_threadpool(_active_group_user_ids, trip.group_id)
         await live_state_service.clear_trip_state(redis, trip.id, active_user_ids)
     except Exception:

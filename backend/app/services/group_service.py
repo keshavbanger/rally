@@ -57,6 +57,14 @@ def create_group(db: Session, user_id: uuid.UUID, group_data: GroupCreate) -> Gr
     if group_data.journey_mode == JourneyMode.MEETUP_FIRST and (meetup_name or meetup_location):
         initial_session_status = SessionStatus.MEETUP
 
+    initial_meta: Dict[str, Any] = {}
+    if getattr(group_data, "max_members", None) is not None:
+        initial_meta["max_members"] = int(group_data.max_members)
+    if getattr(group_data, "category", None):
+        initial_meta["category"] = str(group_data.category).strip()[:64]
+    if getattr(group_data, "departure_at", None):
+        initial_meta["departure_at"] = str(group_data.departure_at).strip()[:64]
+
     group = Group(
         name=group_data.name,
         join_code=join_code,
@@ -68,6 +76,7 @@ def create_group(db: Session, user_id: uuid.UUID, group_data: GroupCreate) -> Gr
         status=GroupStatus.ACTIVE,
         journey_mode=group_data.journey_mode,
         session_status=initial_session_status,
+        route_data=initial_meta if initial_meta else None,
     )
     db.add(group)
     db.flush()  # To obtain group.id
@@ -327,6 +336,7 @@ def save_group_route(
         for pt in (polyline or [])
         if pt.get("lat") is not None and pt.get("lng") is not None
     ]
+    existing_route_data = group.route_data if isinstance(group.route_data, dict) else {}
     route_payload: Dict[str, Any] = {
         "destination_name": destination_name,
         "latitude": float(latitude),
@@ -337,6 +347,9 @@ def save_group_route(
         "duration_seconds": float(duration_seconds) if duration_seconds is not None else None,
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
+    for meta_key in ("max_members", "category", "departure_at"):
+        if meta_key in existing_route_data and existing_route_data[meta_key] is not None:
+            route_payload[meta_key] = existing_route_data[meta_key]
 
     group.destination_name = destination_name
     group.destination = f"POINT({longitude} {latitude})"

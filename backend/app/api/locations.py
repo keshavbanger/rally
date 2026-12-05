@@ -195,7 +195,7 @@ async def get_live_trip_locations_endpoint(
     live coordinates and online/offline presence directly from Redis."""
     from sqlalchemy import select
     from app.core.redis import get_redis
-    from app.models.enums import MemberStatus
+    from app.models.enums import MemberStatus, TripStatus
     from app.models.group_member import GroupMember
     from app.services import live_state_service
 
@@ -215,6 +215,13 @@ async def get_live_trip_locations_endpoint(
     except RuntimeError:
         redis = None
     members_map = await live_state_service.get_trip_live_snapshot(redis, trip.id, user_ids, db=db)
+    # Fall back to group-level live snapshot when trip hasn't started yet or lacks member coordinates
+    if trip.status == TripStatus.CREATED or any(m.get("latitude") is None for m in members_map.values()):
+        group_map = await live_state_service.get_trip_live_snapshot(redis, trip.group_id, user_ids, db=db)
+        for uid_str, g_entry in group_map.items():
+            t_entry = members_map.get(uid_str)
+            if t_entry is None or (t_entry.get("latitude") is None and g_entry.get("latitude") is not None):
+                members_map[uid_str] = g_entry
     return {"trip_id": str(trip.id), "members": list(members_map.values())}
 
 

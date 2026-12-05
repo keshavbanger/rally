@@ -197,7 +197,11 @@ function MembersContent({ group }: { group: Group }) {
               <div className="rounded-xl bg-[#18181b] border border-white/[0.08] p-3">
                 <p className="text-[11px] text-zinc-500">Arrival Status</p>
                 <p className="text-sm font-semibold text-white mt-0.5">
-                  {selectedMember.arrivalStatus === 'ARRIVED' ? 'Ready' : 'En Route'}
+                  {selectedMember.arrivalStatus === 'READY'
+                    ? 'Ready'
+                    : selectedMember.arrivalStatus === 'ARRIVED'
+                      ? 'Arrived'
+                      : 'En Route'}
                 </p>
               </div>
             </div>
@@ -206,8 +210,9 @@ function MembersContent({ group }: { group: Group }) {
               <button
                 type="button"
                 onClick={() => {
+                  const targetId = selectedMember.id;
                   setSelectedMember(null);
-                  router.push('/dashboard');
+                  router.push(`/dashboard/trip?focusMember=${encodeURIComponent(targetId)}`);
                 }}
                 className="w-full min-h-[44px] py-2.5 rounded-xl bg-white hover:bg-zinc-200 text-black text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
               >

@@ -518,6 +518,7 @@ export default function RoutePage() {
                 layerMode={layerMode}
                 customDestination={primaryDest}
                 customMeetup={confirmedMeetup}
+                droppedPins={group.droppedPins}
                 waypoints={waypoints.map((w, i) => ({ name: w.dest.name, lat: w.dest.latitude, lng: w.dest.longitude, order: i + 1 }))}
                 meetupCandidates={meetupCandidates}
                 selectedMeetupId={selectedMeetupId}

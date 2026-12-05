@@ -44,6 +44,20 @@ import { rallyGroupService } from '@/lib/realtime/RallyGroupService';
 import type { ConnectionStatus, ServerMessage } from '@/lib/ws/types';
 import { useLocation } from '@/hooks/useLocation';
 
+// Guard against Google Maps JS API v3.67 internal Promise race calling
+// IntersectionObserver.observe(null/undefined) during React mount/unmount.
+if (typeof window !== 'undefined' && typeof window.IntersectionObserver !== 'undefined') {
+  const proto = window.IntersectionObserver.prototype as any;
+  if (!proto.__rallyPatched) {
+    const origObserve = proto.observe;
+    proto.observe = function (target: unknown) {
+      if (!(target instanceof Element)) return;
+      return origObserve.call(this, target);
+    };
+    proto.__rallyPatched = true;
+  }
+}
+
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 interface RouteAlt {
@@ -71,6 +85,7 @@ interface LiveMapProps {
   recenterTrigger?: number;
   layerMode?: 'dark' | 'satellite';
   droppedPins?: Array<{ id: string; label: string; emoji?: string; userName?: string; lat: number; lng: number }>;
+  focusLocation?: { lat: number; lng: number; zoom?: number; key?: string | number } | null;
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -104,6 +119,7 @@ function MapContent({
   recenterTrigger,
   layerMode = 'dark',
   droppedPins,
+  focusLocation,
 }: LiveMapProps & { deviceLoc: google.maps.LatLngLiteral | null }) {
   const router = useRouter();
   const map = useMap();
@@ -373,6 +389,7 @@ function MapContent({
   }, [baseRouteAlts.length, hasDestination, destLat, destLng, hasMeetup, meetupLat, meetupLng, deviceLoc, effectiveMembers, validMembers, waypoints, group?.waypoints]);
 
   // Centre: prefer device location, then group members, then destination
+  const hasRealCenter = Boolean(deviceLoc || validMembers.length > 0 || hasDestination);
   const center: google.maps.LatLngLiteral = useMemo(() =>
     deviceLoc ??
     (validMembers.length
@@ -382,7 +399,7 @@ function MapContent({
         }
       : hasDestination
       ? { lat: destLat, lng: destLng }
-      : { lat: 19.076, lng: 72.8777 }), // Mumbai default
+      : { lat: 20.5937, lng: 78.9629 }),
     [deviceLoc, validMembers, hasDestination, destLat, destLng]
   );
 
@@ -519,6 +536,14 @@ function MapContent({
   }, [recenterTrigger, handleLocateMe]);
 
   useEffect(() => {
+    if (!map || !focusLocation) return;
+    if (Number.isFinite(focusLocation.lat) && Number.isFinite(focusLocation.lng)) {
+      map.panTo({ lat: focusLocation.lat, lng: focusLocation.lng });
+      map.setZoom(focusLocation.zoom ?? 16);
+    }
+  }, [map, focusLocation]);
+
+  useEffect(() => {
     if (!map) return;
     map.setMapTypeId(layerMode === 'satellite' ? 'hybrid' : 'roadmap');
   }, [map, layerMode]);
@@ -559,7 +584,7 @@ function MapContent({
       {/* ── Map ─────────────────────────────────────────────────────────── */}
       <GoogleMap
         defaultCenter={center}
-        defaultZoom={15}
+        defaultZoom={hasRealCenter ? 15 : 5}
         mapId="rally-live-map"
         disableDefaultUI
         gestureHandling="greedy"
@@ -576,7 +601,7 @@ function MapContent({
       )}
 
       {/* ── Stage 2: Final Destination marker ────────────────────────────── */}
-      {hasDestination && (
+      {map && hasDestination && (
         <AdvancedMarker
           position={{ lat: destLat, lng: destLng }}
           onClick={() => setActivePopup('dest')}
@@ -602,7 +627,7 @@ function MapContent({
       )}
 
       {/* ── Stage 1: Meetup Point Marker (Assembly Hub) ─────────────────── */}
-      {hasMeetup && (
+      {map && hasMeetup && (
         <AdvancedMarker
           position={{ lat: meetupLat, lng: meetupLng }}
           onClick={() => setActivePopup('meetup')}
@@ -631,7 +656,7 @@ function MapContent({
       )}
 
       {/* ── AI Meetup Candidate Markers ──────────────────────────────── */}
-      {(meetupCandidates ?? []).map((cand, idx) => {
+      {map && (meetupCandidates ?? []).map((cand, idx) => {
         const isSel = cand.id === selectedMeetupId;
         return (
           <AdvancedMarker
@@ -661,14 +686,14 @@ function MapContent({
       })}
 
       {/* ── Start marker (route planning) ───────────────────────────────── */}
-      {showStart && group && group.route.length > 0 && (
+      {map && showStart && group && group.route.length > 0 && (
         <AdvancedMarker position={{ lat: group.route[0].lat, lng: group.route[0].lng }}>
           <div style={{ width: 16, height: 16, borderRadius: '50%', background: '#34D399', border: '2px solid white', boxShadow: '0 0 10px rgba(52,211,153,0.8)' }} />
         </AdvancedMarker>
       )}
 
       {/* ── Waypoint / Stop Markers ──────────────────────────────────── */}
-      {(waypoints ?? group?.waypoints ?? []).map((wp, idx) => {
+      {map && (waypoints ?? group?.waypoints ?? []).map((wp, idx) => {
         if (!wp.lat || !wp.lng || (wp.lat === 0 && wp.lng === 0)) return null;
         const stopNum = wp.order ?? (idx + 1);
         return (
@@ -696,7 +721,7 @@ function MapContent({
       })}
 
       {/* ── Alert markers ───────────────────────────────────────────────── */}
-      {alerts?.map((a) => {
+      {map && alerts?.map((a) => {
         const m = effectiveMembers.find((mem) => mem.id === a.memberId);
         if (!m) return null;
         return (
@@ -717,7 +742,7 @@ function MapContent({
       })}
 
       {/* ── Convoy Dropped Pins ─────────────────────────────────────────── */}
-      {(droppedPins ?? []).map((pin) => (
+      {map && (droppedPins ?? []).map((pin) => (
         <AdvancedMarker
           key={`pin-${pin.id}`}
           position={{ lat: pin.lat, lng: pin.lng }}
@@ -741,7 +766,7 @@ function MapContent({
       ))}
 
       {/* ── Member markers (Vehicle Puck + Heading Chevron + Leader Crown) ── */}
-      {[...currentUserMarkers, ...effectiveMembers.filter((m) => !m.isCurrentUser)].map((m: any) => {
+      {map && [...currentUserMarkers, ...effectiveMembers.filter((m) => !m.isCurrentUser)].map((m: any) => {
         const style = STATUS_STYLE[m.status as keyof typeof STATUS_STYLE] || STATUS_STYLE.safe;
         const initial = (m.name || 'Y').charAt(0).toUpperCase();
         const headingDeg = typeof m.headingDeg === 'number' && Number.isFinite(m.headingDeg) ? m.headingDeg : 0;
@@ -1003,6 +1028,7 @@ export default function LiveMap(props: LiveMapProps) {
     >
       <APIProvider
         apiKey={GOOGLE_MAPS_API_KEY}
+        version="quarterly"
         libraries={['places', 'geometry']}
         onError={() => setGoogleAuthFailed(true)}
       >

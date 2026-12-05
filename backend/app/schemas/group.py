@@ -42,6 +42,8 @@ class GroupCreate(BaseModel):
     meetup_longitude: Optional[float] = Field(None, ge=-180, le=180)
     join_code: Optional[str] = Field(None, min_length=3, max_length=20)
     max_members: Optional[int] = Field(None, ge=2, le=50)
+    category: Optional[str] = Field(None, max_length=64)
+    departure_at: Optional[str] = Field(None, max_length=64)
 
 
 class GroupJoin(BaseModel):

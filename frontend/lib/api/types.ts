@@ -37,14 +37,17 @@ export type ArrivalStatus = 'NOT_ARRIVED' | 'ARRIVED' | 'READY';
 export type SuggestionStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
 
 export interface ApiGroupRouteData {
-  destination_name: string;
-  latitude: number;
-  longitude: number;
-  polyline: Array<{ lat: number; lng: number }>;
+  destination_name?: string;
+  latitude?: number;
+  longitude?: number;
+  polyline?: Array<{ lat: number; lng: number }>;
   waypoints?: Array<{ name?: string; lat: number; lng: number; order?: number }>;
   distance_meters?: number | null;
   duration_seconds?: number | null;
   updated_at?: string;
+  max_members?: number | null;
+  category?: string | null;
+  departure_at?: string | null;
 }
 
 export interface ApiGroup {

@@ -46,13 +46,13 @@ const CONVOY_CATEGORIES = [
   { id: 'offroad', label: '4x4 Off-Road', emoji: '🚙' },
 ] as const;
 
-function generateSixCharCode(): string {
+function generateRallyJoinCode(): string {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let out = '';
-  for (let i = 0; i < 6; i++) {
-    out += alphabet[Math.floor(Math.random() * alphabet.length)];
+  let suffix = '';
+  for (let i = 0; i < 5; i++) {
+    suffix += alphabet[Math.floor(Math.random() * alphabet.length)];
   }
-  return out;
+  return `RALLY-${suffix}`;
 }
 
 function getDefaultDateString(): string {
@@ -84,6 +84,7 @@ export default function CreateGroupPage() {
   const router = useRouter();
   const [name, setName] = useState('');
   const [category, setCategory] = useState<(typeof CONVOY_CATEGORIES)[number]['id']>('motorcycle');
+  const [journeyMode, setJourneyMode] = useState<'MEETUP_FIRST' | 'DIRECT_DESTINATION'>('MEETUP_FIRST');
   const [departureDate, setDepartureDate] = useState<string>(() => getDefaultDateString());
   const [departureTime, setDepartureTime] = useState<string>('06:30');
 
@@ -94,13 +95,13 @@ export default function CreateGroupPage() {
   const [searchingMeetup, setSearchingMeetup] = useState(false);
 
   const [maxMembers, setMaxMembers] = useState(8);
-  const [joinCodePreview, setJoinCodePreview] = useState<string>('RALLY6');
+  const [joinCodePreview, setJoinCodePreview] = useState<string>('RALLY-XXXXX');
   const [copied, setCopied] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   useEffect(() => {
-    setJoinCodePreview(generateSixCharCode());
+    setJoinCodePreview(generateRallyJoinCode());
   }, []);
 
   useEffect(() => {
@@ -165,14 +166,18 @@ export default function CreateGroupPage() {
     }
 
     try {
+      const departureAt =
+        departureDate && departureTime ? `${departureDate}T${departureTime}` : undefined;
       await rallyGroupService.createGroup({
         name: name.trim(),
         maxMembers,
-        journeyMode: 'MEETUP_FIRST',
-        meetupName,
-        meetupLat,
-        meetupLng,
+        journeyMode,
+        meetupName: journeyMode === 'MEETUP_FIRST' ? meetupName : undefined,
+        meetupLat: journeyMode === 'MEETUP_FIRST' ? meetupLat : undefined,
+        meetupLng: journeyMode === 'MEETUP_FIRST' ? meetupLng : undefined,
         joinCode: joinCodePreview,
+        category,
+        departureAt,
       });
 
       router.push('/dashboard/route');
@@ -187,17 +192,17 @@ export default function CreateGroupPage() {
   const previewGroup = buildPreviewGroup({
     name,
     maxMembers,
-    journeyMode: 'MEETUP_FIRST',
-    meetupName: selectedMeetup?.name || (meetupQuery.trim() || undefined),
-    meetupLat: selectedMeetup?.latitude,
-    meetupLng: selectedMeetup?.longitude,
+    journeyMode,
+    meetupName: journeyMode === 'MEETUP_FIRST' ? (selectedMeetup?.name || (meetupQuery.trim() || undefined)) : undefined,
+    meetupLat: journeyMode === 'MEETUP_FIRST' ? selectedMeetup?.latitude : undefined,
+    meetupLng: journeyMode === 'MEETUP_FIRST' ? selectedMeetup?.longitude : undefined,
     joinCode: joinCodePreview,
   });
 
   return (
     <RequireAuth>
-      <div className="min-h-screen bg-background flex flex-col lg:flex-row">
-        <div className="w-full lg:w-[490px] shrink-0 border-r border-border flex flex-col justify-between px-6 sm:px-9 py-8 min-h-screen overflow-y-auto">
+      <div className="min-h-screen bg-black text-white flex flex-col lg:flex-row">
+        <div className="w-full lg:w-[490px] shrink-0 border-r border-white/[0.08] bg-[#09090b] flex flex-col justify-between px-6 sm:px-9 py-8 min-h-screen overflow-y-auto">
           <div>
             <Link href="/" className="inline-flex items-center mb-6">
               <img
@@ -207,13 +212,13 @@ export default function CreateGroupPage() {
               />
             </Link>
 
-            <h1 className="text-2xl font-semibold text-foreground mb-1.5">Create your Rally</h1>
-            <p className="text-sm text-muted-foreground mb-6">
+            <h1 className="text-2xl font-semibold text-white mb-1.5">Create your Rally</h1>
+            <p className="text-sm text-zinc-400 mb-6">
               Set up your convoy and assembly hub, then plan routes together in the Route Planner.
             </p>
 
             {submitError && (
-              <div className="mb-5 p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs font-medium">
+              <div className="mb-5 p-3 rounded-xl bg-red-950/30 border border-red-500/30 text-red-400 text-xs font-medium">
                 {submitError}
               </div>
             )}
@@ -221,13 +226,13 @@ export default function CreateGroupPage() {
             <form onSubmit={handleSubmit} className="space-y-5">
               {/* Rally Name (Required) */}
               <div className="space-y-2">
-                <label className="text-xs font-semibold text-muted-foreground">Rally Name</label>
+                <label className="text-xs font-semibold text-zinc-400">Rally Name</label>
                 <input
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="Sunday Morning Convoy"
                   required
-                  className="w-full bg-card border border-border rounded-xl px-4 py-3 text-sm text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:border-rally-blue transition-colors"
+                  className="w-full bg-[#121215] border border-white/[0.08] rounded-xl px-4 py-3 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#0EA5E9] transition-colors"
                 />
                 <div className="flex flex-wrap gap-1.5">
                   {NAME_SUGGESTIONS.map((suggestion) => (
@@ -237,8 +242,8 @@ export default function CreateGroupPage() {
                       onClick={() => setName(suggestion)}
                       className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
                         name === suggestion
-                          ? 'border-rally-blue bg-rally-blue/15 text-rally-blue'
-                          : 'border-border bg-card/60 text-muted-foreground hover:text-foreground hover:border-border/80'
+                          ? 'border-[#0EA5E9] bg-[#0EA5E9]/15 text-[#0EA5E9]'
+                          : 'border-white/[0.08] bg-[#121215] text-zinc-400 hover:text-white hover:border-white/20'
                       }`}
                     >
                       {suggestion}
@@ -249,7 +254,7 @@ export default function CreateGroupPage() {
 
               {/* Ride / Convoy Category */}
               <div className="space-y-2">
-                <label className="text-xs font-semibold text-muted-foreground">Ride / Convoy Category</label>
+                <label className="text-xs font-semibold text-zinc-400">Ride / Convoy Category</label>
                 <div className="grid grid-cols-2 gap-2">
                   {CONVOY_CATEGORIES.map((cat) => {
                     const active = category === cat.id;
@@ -260,8 +265,8 @@ export default function CreateGroupPage() {
                         onClick={() => setCategory(cat.id)}
                         className={`px-3 py-2.5 rounded-xl border text-left text-xs font-semibold flex items-center gap-2 transition-all ${
                           active
-                            ? 'border-rally-blue bg-rally-blue/15 text-foreground shadow-sm'
-                            : 'border-border bg-card text-muted-foreground hover:bg-white/5 hover:text-foreground'
+                            ? 'border-[#0EA5E9] bg-[#0EA5E9]/15 text-white shadow-sm'
+                            : 'border-white/[0.08] bg-[#121215] text-zinc-400 hover:bg-[#18181b] hover:text-white'
                         }`}
                       >
                         <span className="text-base leading-none">{cat.emoji}</span>
@@ -272,45 +277,77 @@ export default function CreateGroupPage() {
                 </div>
               </div>
 
+              {/* Journey Mode */}
+              <div className="space-y-2">
+                <label className="text-xs font-semibold text-zinc-400">Journey Mode</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setJourneyMode('MEETUP_FIRST')}
+                    className={`px-3 py-2.5 rounded-xl border text-left transition-colors ${
+                      journeyMode === 'MEETUP_FIRST'
+                        ? 'border-[#F59E0B] bg-[#F59E0B]/10 text-white'
+                        : 'border-white/[0.08] bg-[#121215] text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    <p className="text-xs font-semibold">Meetup Point First</p>
+                    <p className="text-[10px] text-zinc-400 mt-0.5">Gather riders before rollout</p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setJourneyMode('DIRECT_DESTINATION')}
+                    className={`px-3 py-2.5 rounded-xl border text-left transition-colors ${
+                      journeyMode === 'DIRECT_DESTINATION'
+                        ? 'border-[#0EA5E9] bg-[#0EA5E9]/10 text-white'
+                        : 'border-white/[0.08] bg-[#121215] text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    <p className="text-xs font-semibold">Direct Destination</p>
+                    <p className="text-[10px] text-zinc-400 mt-0.5">Head straight to endpoint</p>
+                  </button>
+                </div>
+              </div>
+
               {/* Departure Schedule */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold text-muted-foreground">Departure Schedule</label>
-                  <span className="text-[11px] font-medium text-amber-400">{scheduleSummary}</span>
+                  <label className="text-xs font-semibold text-zinc-400">Departure Schedule</label>
+                  <span className="text-[11px] font-medium text-[#F59E0B]">{scheduleSummary}</span>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div className="relative">
-                    <Calendar className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-3.5 pointer-events-none" />
+                    <Calendar className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-3.5 pointer-events-none" />
                     <input
                       type="date"
                       value={departureDate}
                       onChange={(e) => setDepartureDate(e.target.value)}
-                      className="w-full bg-card border border-border rounded-xl pl-8 pr-3 py-2.5 text-xs text-foreground focus:outline-none focus:border-rally-blue"
+                      className="w-full bg-[#121215] border border-white/[0.08] rounded-xl pl-8 pr-3 py-2.5 text-xs text-white focus:outline-none focus:border-[#0EA5E9]"
                     />
                   </div>
                   <div className="relative">
-                    <Clock className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-3.5 pointer-events-none" />
+                    <Clock className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-3.5 pointer-events-none" />
                     <input
                       type="time"
                       value={departureTime}
                       onChange={(e) => setDepartureTime(e.target.value)}
-                      className="w-full bg-card border border-border rounded-xl pl-8 pr-3 py-2.5 text-xs text-foreground focus:outline-none focus:border-rally-blue"
+                      className="w-full bg-[#121215] border border-white/[0.08] rounded-xl pl-8 pr-3 py-2.5 text-xs text-white focus:outline-none focus:border-[#0EA5E9]"
                     />
                   </div>
                 </div>
               </div>
 
-              {/* Stage 1: Initial Assembly Hub / Meetup Point (Optional) */}
+              {/* Stage 1: Initial Assembly Hub / Meetup Point (Optional, MEETUP_FIRST) */}
+              {journeyMode === 'MEETUP_FIRST' && (
               <div className="space-y-1.5 relative">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold text-amber-400 flex items-center gap-1.5">
+                  <label className="text-xs font-semibold text-[#F59E0B] flex items-center gap-1.5">
                     <Flag className="w-3.5 h-3.5" />
                     Stage 1: Initial Assembly Hub (Optional)
                   </label>
-                  <span className="text-[10px] text-muted-foreground">Skip & pick later in planner</span>
+                  <span className="text-[10px] text-zinc-500">Or use AI Meetup in planner</span>
                 </div>
                 <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-3.5 top-3.5 pointer-events-none" />
+                  <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3.5 top-3.5 pointer-events-none" />
                   <input
                     value={meetupQuery}
                     onChange={(e) => {
@@ -321,10 +358,10 @@ export default function CreateGroupPage() {
                     }}
                     placeholder="Where should everyone meet up first?"
                     autoComplete="off"
-                    className="w-full bg-card border border-border rounded-xl pl-9 pr-9 py-3 text-sm text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:border-amber-500 transition-colors"
+                    className="w-full bg-[#121215] border border-white/[0.08] rounded-xl pl-9 pr-9 py-3 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#F59E0B] transition-colors"
                   />
                   {searchingMeetup ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-muted-foreground absolute right-3 top-3.5" />
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-400 absolute right-3 top-3.5" />
                   ) : meetupQuery ? (
                     <button
                       type="button"
@@ -333,7 +370,7 @@ export default function CreateGroupPage() {
                         setSelectedMeetup(null);
                         setMeetupResults([]);
                       }}
-                      className="absolute right-3 top-3.5 text-muted-foreground hover:text-foreground"
+                      className="absolute right-3 top-3.5 text-zinc-400 hover:text-white"
                       aria-label="Clear meetup point"
                     >
                       <X className="w-3.5 h-3.5" />
@@ -342,7 +379,7 @@ export default function CreateGroupPage() {
                 </div>
 
                 {meetupResults.length > 0 && (
-                  <div className="absolute z-20 top-full mt-1.5 w-full bg-card border border-border rounded-xl overflow-hidden shadow-2xl max-h-48 overflow-y-auto">
+                  <div className="absolute z-20 top-full mt-1.5 w-full bg-[#121215] border border-white/[0.08] rounded-xl overflow-hidden shadow-2xl max-h-48 overflow-y-auto">
                     {meetupResults.map((place, idx) => (
                       <button
                         type="button"
@@ -352,22 +389,23 @@ export default function CreateGroupPage() {
                           setMeetupQuery(place.name);
                           setMeetupResults([]);
                         }}
-                        className="w-full text-left px-3.5 py-2.5 text-xs text-foreground hover:bg-white/5 border-b border-border/40 last:border-0 flex items-start gap-2 transition-colors"
+                        className="w-full text-left px-3.5 py-2.5 text-xs text-white hover:bg-white/[0.06] border-b border-white/[0.06] last:border-0 flex items-start gap-2 transition-colors"
                       >
-                        <MapPin className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                        <MapPin className="w-3.5 h-3.5 text-[#F59E0B] shrink-0 mt-0.5" />
                         <span className="truncate">{place.name}</span>
                       </button>
                     ))}
                   </div>
                 )}
               </div>
+              )}
 
               {/* Group Capacity Slider (2–30, default 8) */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold text-muted-foreground">Group Capacity</label>
-                  <span className="flex items-center gap-1.5 text-xs font-bold text-foreground">
-                    <Users className="w-3.5 h-3.5 text-rally-blue" />
+                  <label className="text-xs font-semibold text-zinc-400">Group Capacity</label>
+                  <span className="flex items-center gap-1.5 text-xs font-semibold text-white">
+                    <Users className="w-3.5 h-3.5 text-[#0EA5E9]" />
                     {maxMembers} members
                   </span>
                 </div>
@@ -377,39 +415,39 @@ export default function CreateGroupPage() {
                   max={30}
                   value={maxMembers}
                   onChange={(e) => setMaxMembers(Number(e.target.value))}
-                  className="w-full accent-rally-blue cursor-pointer"
+                  className="w-full accent-[#0EA5E9] cursor-pointer"
                 />
-                <div className="flex justify-between text-[10px] text-muted-foreground">
+                <div className="flex justify-between text-[10px] text-zinc-500">
                   <span>2 riders</span>
                   <span>30 riders</span>
                 </div>
               </div>
 
-              {/* Live 6-Character Join Code Preview */}
-              <div className="rounded-xl border border-rally-blue/30 bg-rally-blue/5 p-3.5 flex items-center justify-between gap-3">
+              {/* Live Join Code Preview */}
+              <div className="rounded-xl border border-white/[0.08] bg-[#121215] p-3.5 flex items-center justify-between gap-3">
                 <div>
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
                     Join Code Preview
                   </p>
-                  <p className="text-lg font-bold tracking-[0.18em] text-rally-blue font-mono mt-0.5">
+                  <p className="text-lg font-bold tracking-[0.12em] text-[#0EA5E9] font-mono mt-0.5">
                     {joinCodePreview}
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
-                    onClick={() => setJoinCodePreview(generateSixCharCode())}
+                    onClick={() => setJoinCodePreview(generateRallyJoinCode())}
                     title="Regenerate join code"
-                    className="p-2 rounded-lg border border-border text-muted-foreground hover:text-foreground hover:bg-white/5 transition-colors"
+                    className="p-2 rounded-lg border border-white/[0.08] bg-[#18181b] text-zinc-400 hover:text-white transition-colors"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
                   </button>
                   <button
                     type="button"
                     onClick={handleCopyPreview}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-border text-xs font-semibold text-foreground hover:bg-white/5 transition-colors"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-white/[0.08] bg-[#18181b] text-xs font-semibold text-white hover:bg-zinc-800 transition-colors"
                   >
-                    {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copied ? <Check className="w-3.5 h-3.5 text-[#10B981]" /> : <Copy className="w-3.5 h-3.5" />}
                     {copied ? 'Copied' : 'Copy'}
                   </button>
                 </div>
@@ -418,7 +456,7 @@ export default function CreateGroupPage() {
               <button
                 type="submit"
                 disabled={submitting || !name.trim()}
-                className="w-full py-3.5 rounded-xl bg-foreground text-background text-sm font-semibold hover:opacity-85 transition-opacity disabled:opacity-60 flex items-center justify-center gap-2 mt-2"
+                className="w-full py-3.5 rounded-xl bg-white text-black text-sm font-semibold hover:bg-zinc-200 transition-colors disabled:opacity-60 flex items-center justify-center gap-2 mt-2"
               >
                 <span>{submitting ? 'Creating Rally…' : 'Create Rally & Open Route Planner →'}</span>
                 {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
@@ -426,19 +464,19 @@ export default function CreateGroupPage() {
             </form>
 
             <div className="mt-5 text-center">
-              <Link href="/dashboard" className="text-sm font-semibold text-muted-foreground hover:text-foreground transition-colors">
+              <Link href="/dashboard" className="text-sm font-semibold text-zinc-400 hover:text-white transition-colors">
                 Return to Dashboard
               </Link>
             </div>
           </div>
         </div>
 
-        <div className="hidden lg:block flex-1 relative p-6">
-          <div className="h-full rounded-2xl overflow-hidden">
+        <div className="hidden lg:block flex-1 relative p-6 bg-black">
+          <div className="h-full rounded-2xl overflow-hidden border border-white/[0.08]">
             <LiveMap
               group={previewGroup}
               customMeetup={
-                selectedMeetup
+                journeyMode === 'MEETUP_FIRST' && selectedMeetup
                   ? { name: selectedMeetup.name, lat: selectedMeetup.latitude, lng: selectedMeetup.longitude }
                   : null
               }

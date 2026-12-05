@@ -9,7 +9,13 @@ interface MemberCardProps {
 }
 
 export default function MemberCard({ member, onClick }: MemberCardProps) {
-  const isArrived = member.arrivalStatus === 'ARRIVED';
+  const isReady = member.arrivalStatus === 'ARRIVED' || member.arrivalStatus === 'READY';
+  const badgeText =
+    member.arrivalStatus === 'READY'
+      ? 'Ready'
+      : member.arrivalStatus === 'ARRIVED'
+        ? 'Arrived'
+        : 'En Route';
   const initials = member.name
     .split(' ')
     .map((p) => p[0])
@@ -69,10 +75,12 @@ export default function MemberCard({ member, onClick }: MemberCardProps) {
                   member.online ? 'bg-[#10B981]' : 'bg-zinc-600'
                 }`}
               />
-              {member.online ? 'Online' : member.locationAgeLabel || 'Offline'}
+              {member.online ? 'Online' : member.lastSeen || 'Offline'}
             </span>
             <span className="text-zinc-600">·</span>
-            <span className="truncate">{distanceLabel}</span>
+            <span className={member.isLocationStale ? 'text-[#F59E0B] truncate' : 'truncate'}>
+              {member.locationSharing ? (member.isLocationStale ? 'Stale GPS' : distanceLabel) : 'No GPS'}
+            </span>
           </div>
         </div>
       </div>
@@ -85,12 +93,12 @@ export default function MemberCard({ member, onClick }: MemberCardProps) {
         </div>
         <span
           className={`text-[11px] font-medium px-2 py-0.5 rounded-md border ${
-            isArrived
+            isReady
               ? 'bg-[#10B981]/10 border-[#10B981]/30 text-[#10B981]'
               : 'bg-[#18181b] border-white/[0.08] text-zinc-400'
           }`}
         >
-          {isArrived ? 'Ready' : 'En Route'}
+          {badgeText}
         </span>
       </div>
     </button>

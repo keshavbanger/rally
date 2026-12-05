@@ -64,15 +64,18 @@ export default function LoginPage() {
     setFieldErrors({});
     setLoading(true);
 
-    const { error: signInError } = await signInWithPassword(
-      parsed.data.email,
-      parsed.data.password
-    );
+    try {
+      const { error: signInError } = await signInWithPassword(
+        parsed.data.email,
+        parsed.data.password
+      );
 
-    if (signInError) {
-      setError(signInError);
-      setLoading(false);
-    } else {
+      if (signInError) {
+        setError(signInError);
+        setLoading(false);
+        return;
+      }
+
       let destination = '/dashboard';
       if (typeof window !== 'undefined') {
         const params = new URLSearchParams(window.location.search);
@@ -87,7 +90,12 @@ export default function LoginPage() {
           destination = redirectParam;
         }
       }
-      router.push(destination);
+      router.replace(destination);
+      // Fallback: if client-side navigation stalls or middleware redirects back, clear spinner
+      setTimeout(() => setLoading(false), 4000);
+    } catch (err: any) {
+      setError(err?.message || 'Unable to sign in. Please try again.');
+      setLoading(false);
     }
   };
 

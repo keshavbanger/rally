@@ -54,6 +54,7 @@ export interface OsmLiveMapProps {
   recenterTrigger?: number;
   layerMode?: 'dark' | 'satellite';
   droppedPins?: Array<{ id: string; label: string; emoji?: string; userName?: string; lat: number; lng: number }>;
+  focusLocation?: { lat: number; lng: number; zoom?: number; key?: string | number } | null;
 }
 
 export default function OsmLiveMap({
@@ -75,6 +76,7 @@ export default function OsmLiveMap({
   recenterTrigger,
   layerMode = 'dark',
   droppedPins,
+  focusLocation,
 }: OsmLiveMapProps) {
   const router = useRouter();
   const { resolvedTheme } = useTheme();
@@ -290,7 +292,7 @@ export default function OsmLiveMap({
       ];
     }
     if (hasDestination) return [destLat, destLng];
-    return [32.3166, 77.1578];
+    return [20.5937, 78.9629];
   }, [deviceLoc, effectiveMembers, hasDestination, destLat, destLng]);
 
   // ── Auto-calculate Leg 1 (GPS -> Meetup) and fallback Convoy Route when missing ──
@@ -930,7 +932,7 @@ export default function OsmLiveMap({
       mapInstanceRef.current.setView(points[0], 15);
       initialFitDoneRef.current = true;
     } else {
-      mapInstanceRef.current.setView(center, 14);
+      mapInstanceRef.current.setView(center, 5);
       initialFitDoneRef.current = true;
     }
   }, [L, effectiveMembers, hasDestination, destLat, destLng, hasMeetup, meetupLat, meetupLng, deviceLoc, effectiveRouteAlts, center, waypoints, group?.waypoints]);
@@ -951,6 +953,13 @@ export default function OsmLiveMap({
       handleLocateMe();
     }
   }, [recenterTrigger, handleLocateMe]);
+
+  useEffect(() => {
+    if (!mapInstanceRef.current || !focusLocation) return;
+    if (Number.isFinite(focusLocation.lat) && Number.isFinite(focusLocation.lng)) {
+      mapInstanceRef.current.flyTo([focusLocation.lat, focusLocation.lng], focusLocation.zoom ?? 16, { duration: 0.7 });
+    }
+  }, [focusLocation]);
 
   const handleFitGroup = useCallback(() => {
     if (!mapInstanceRef.current) return;

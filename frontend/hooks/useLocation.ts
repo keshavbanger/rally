@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import type { LocationQuality } from '../types/location';
+import { settingsService } from '@/lib/mock/settingsService';
 import {
   locationStore,
   type GpsStatus,
@@ -16,7 +17,12 @@ export function useLocation(autoStart: boolean = true) {
 
   useEffect(() => {
     const unsub = locationStore.subscribe(setState);
-    if (autoStart && locationStore.getState().permissionState === 'granted' && !locationStore.getState().isTracking) {
+    if (
+      autoStart &&
+      settingsService.get().location.sharing &&
+      locationStore.getState().permissionState === 'granted' &&
+      !locationStore.getState().isTracking
+    ) {
       locationStore.startTracking();
     }
     return unsub;

@@ -157,7 +157,15 @@ function AlertsContent({ group }: { group: Group }) {
                   <div className="flex items-center gap-2 flex-wrap">
                     <button
                       type="button"
-                      onClick={() => router.push('/dashboard')}
+                      onClick={() => {
+                        if (sos.latitude && sos.longitude && (sos.latitude !== 0 || sos.longitude !== 0)) {
+                          router.push(`/dashboard/trip?focusLat=${sos.latitude}&focusLng=${sos.longitude}`);
+                        } else if (sos.user_id) {
+                          router.push(`/dashboard/trip?focusMember=${encodeURIComponent(sos.user_id)}`);
+                        } else {
+                          router.push('/dashboard/trip');
+                        }
+                      }}
                       className="px-3 py-1.5 rounded-xl bg-white text-black text-xs font-semibold hover:bg-zinc-200 transition-colors"
                     >
                       View on Map
@@ -311,14 +319,31 @@ function AlertsContent({ group }: { group: Group }) {
               <button
                 type="button"
                 onClick={() => {
+                  const targetMemberId = selectedAlert.memberId;
                   setSelectedAlert(null);
-                  router.push('/dashboard');
+                  if (targetMemberId) {
+                    router.push(`/dashboard/trip?focusMember=${encodeURIComponent(targetMemberId)}`);
+                  } else {
+                    router.push('/dashboard/trip');
+                  }
                 }}
                 className="flex-1 min-h-[44px] py-2.5 rounded-xl bg-white hover:bg-zinc-200 text-black text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
               >
                 <MapPin className="w-3.5 h-3.5" />
                 <span>View on Map</span>
               </button>
+              {selectedAlert.status === 'active' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    groupService.resolveAlert(selectedAlert.id);
+                    setSelectedAlert(null);
+                  }}
+                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#10B981]/15 hover:bg-[#10B981]/25 border border-[#10B981]/30 text-xs font-semibold text-[#10B981] transition-colors"
+                >
+                  Resolve
+                </button>
+              )}
               {!selectedAlert.isRead && (
                 <button
                   type="button"

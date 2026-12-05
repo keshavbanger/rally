@@ -4,6 +4,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
+  LayoutDashboard,
   Navigation,
   Map,
   Users,
@@ -13,12 +14,16 @@ import {
   Settings,
   LogOut,
   ChevronDown,
+  Flag,
+  X,
 } from 'lucide-react';
 import { useGroup } from '@/lib/mock/useGroup';
 import { useAuth } from '@/lib/auth/AuthProvider';
+import { useGlobalRally } from './GlobalRallyContext';
 
 const NAV_ITEMS = [
-  { label: 'Live Map', href: '/dashboard', icon: Navigation },
+  { label: 'Dashboard', href: '/dashboard', icon: LayoutDashboard },
+  { label: 'Live Trip', href: '/dashboard/trip', icon: Navigation },
   { label: 'Route Planner', href: '/dashboard/route', icon: Map },
   { label: 'Members', href: '/dashboard/members', icon: Users },
   { label: 'Alerts', href: '/dashboard/alerts', icon: Bell },
@@ -31,6 +36,7 @@ export default function Sidebar() {
   const router = useRouter();
   const { group } = useGroup();
   const { user, signOut } = useAuth();
+  const { actionMode, busy, openModal } = useGlobalRally();
   const me = group?.members.find((m) => m.isCurrentUser);
   const [profileOpen, setProfileOpen] = useState(false);
 
@@ -83,6 +89,46 @@ export default function Sidebar() {
           );
         })}
       </nav>
+
+      {actionMode && group && (
+        <div className="px-3 pb-3">
+          <div className="rounded-xl border border-white/[0.08] bg-[#121215] p-3 space-y-2.5">
+            <div className="min-w-0">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                {actionMode === 'end_trip'
+                  ? 'Active Rally'
+                  : actionMode === 'cancel_rally'
+                    ? 'Planned Rally'
+                    : 'Joined Rally'}
+              </p>
+              <p className="text-xs font-semibold text-white truncate">{group.name}</p>
+            </div>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => openModal(actionMode)}
+              className={`w-full min-h-[38px] px-3 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-60 ${
+                actionMode === 'end_trip'
+                  ? 'bg-[#EF4444] hover:bg-red-500 text-white'
+                  : actionMode === 'cancel_rally'
+                    ? 'bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300'
+                    : 'bg-red-950/30 hover:bg-red-950/50 border border-red-500/30 text-[#EF4444]'
+              }`}
+            >
+              {actionMode === 'end_trip' && <Flag className="w-3.5 h-3.5 shrink-0" />}
+              {actionMode === 'cancel_rally' && <X className="w-3.5 h-3.5 shrink-0" />}
+              {actionMode === 'leave_rally' && <LogOut className="w-3.5 h-3.5 shrink-0" />}
+              <span>
+                {actionMode === 'end_trip'
+                  ? 'End Trip'
+                  : actionMode === 'cancel_rally'
+                    ? 'Cancel Rally'
+                    : 'Leave Rally'}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="px-3 py-3 border-t border-white/[0.08] relative">
         <button

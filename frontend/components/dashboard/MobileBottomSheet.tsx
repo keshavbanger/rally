@@ -3,16 +3,23 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import {
+  Activity,
+  AlertTriangle,
   Check,
   ChevronDown,
   ChevronUp,
   Copy,
   Crown,
+  Flag,
+  LocateFixed,
   MapPin,
   Navigation,
   Route as RouteIcon,
 } from 'lucide-react';
 import type { Group } from '@/lib/mock/types';
+import type { GpsStatus } from '@/hooks/useLocation';
+
+export type QuickActionKind = 'fuel_stop' | 'hazard_flat' | 'quick_break' | 'drop_pin';
 
 export interface MobileBottomSheetProps {
   group: Group;
@@ -21,9 +28,19 @@ export interface MobileBottomSheetProps {
   isLeader: boolean;
   currentSpeedKmh: number;
   onMarkArrived: () => void | Promise<void>;
+  onMarkReady?: () => void | Promise<void>;
   onStartTrip: () => void | Promise<void>;
+  onEndTrip?: () => void;
+  onQuickAction?: (action: QuickActionKind) => void;
+  onFocusMember?: (memberId: string) => void;
+  gpsStatus?: GpsStatus;
+  isTracking?: boolean;
+  onToggleTracking?: () => void;
   actionBusy?: boolean;
+  actionError?: string | null;
 }
+
+const isReadyOrArrived = (status?: string) => status === 'ARRIVED' || status === 'READY';
 
 export default function MobileBottomSheet({
   group,
@@ -32,8 +49,16 @@ export default function MobileBottomSheet({
   isLeader,
   currentSpeedKmh,
   onMarkArrived,
+  onMarkReady,
   onStartTrip,
+  onEndTrip,
+  onQuickAction,
+  onFocusMember,
+  gpsStatus,
+  isTracking,
+  onToggleTracking,
   actionBusy = false,
+  actionError = null,
 }: MobileBottomSheetProps) {
   const [copiedCode, setCopiedCode] = useState(false);
 
@@ -45,12 +70,13 @@ export default function MobileBottomSheet({
       group.destinationLat !== 0 &&
       group.destinationLng !== 0
   );
+  const isTripActive = group.tripStatus === 'ACTIVE' || group.sessionStatus === 'ACTIVE';
   const isMeetupStage =
     group.journeyMode === 'MEETUP_FIRST' &&
-    group.sessionStatus !== 'ACTIVE' &&
+    !isTripActive &&
     hasMeetup;
 
-  const readyCount = group.members.filter((m) => m.arrivalStatus === 'ARRIVED').length;
+  const readyCount = group.members.filter((m) => isReadyOrArrived(m.arrivalStatus)).length;
   const totalCount = group.members.length || 1;
   const readinessPct = Math.min(100, Math.round((readyCount / totalCount) * 100));
 
@@ -60,11 +86,37 @@ export default function MobileBottomSheet({
       ? group.destination
       : 'No Route Set';
 
-  const stageLabel = isMeetupStage
-    ? 'Meetup Assembly'
-    : hasDestination
-      ? 'Active Convoy Route'
-      : 'Convoy Setup';
+  const stageLabel = isTripActive
+    ? 'Live Convoy Ride'
+    : isMeetupStage
+      ? 'Meetup Assembly'
+      : hasDestination
+        ? 'Planned Convoy Route'
+        : 'Convoy Setup';
+
+  const healthScore = group.groupHealth?.health_score ?? group.risk?.score ?? 100;
+  const healthLabel =
+    group.groupHealth?.status_label ??
+    (group.activeSOS && group.activeSOS.length > 0
+      ? 'RISK'
+      : healthScore >= 85
+        ? 'OPTIMAL'
+        : healthScore >= 70
+          ? 'STABLE'
+          : healthScore >= 50
+            ? 'ATTENTION'
+            : 'RISK');
+
+  const gpsSummary =
+    gpsStatus === 'permission_denied'
+      ? 'GPS Denied'
+      : gpsStatus === 'unsupported'
+        ? 'GPS Unsupported'
+        : gpsStatus === 'unavailable'
+          ? 'GPS Unavailable'
+          : isTracking
+            ? 'Sharing GPS'
+            : 'GPS Paused';
 
   const handleCopyCode = () => {
     if (!group.joinCode) return;
@@ -81,7 +133,7 @@ export default function MobileBottomSheet({
           className="w-full min-h-[48px] py-3.5 px-4 rounded-xl bg-white hover:bg-zinc-200 text-black text-sm font-semibold tracking-tight flex items-center justify-center gap-2 transition-colors"
         >
           <MapPin className="w-4 h-4 shrink-0" />
-          <span>Set Meetup Point</span>
+          <span>Plan Route &amp; AI Meetup</span>
         </Link>
       ) : (
         <div className="w-full min-h-[48px] py-3.5 px-4 rounded-xl bg-[#18181b] border border-white/[0.08] text-zinc-400 text-sm font-medium flex items-center justify-center">
@@ -90,7 +142,7 @@ export default function MobileBottomSheet({
       );
     }
 
-    if (isMeetupStage && currentMember?.arrivalStatus !== 'ARRIVED') {
+    if (isMeetupStage && !isReadyOrArrived(currentMember?.arrivalStatus)) {
       return (
         <button
           type="button"
@@ -104,7 +156,21 @@ export default function MobileBottomSheet({
       );
     }
 
-    if (isLeader && isMeetupStage) {
+    if (isMeetupStage && !isLeader && currentMember?.arrivalStatus === 'ARRIVED' && onMarkReady) {
+      return (
+        <button
+          type="button"
+          onClick={onMarkReady}
+          disabled={actionBusy}
+          className="w-full min-h-[48px] py-3.5 px-4 rounded-xl bg-[#0EA5E9] hover:bg-sky-400 disabled:opacity-60 text-black text-sm font-semibold tracking-tight flex items-center justify-center gap-2 transition-colors"
+        >
+          <Check className="w-4 h-4 stroke-[2.5] shrink-0" />
+          <span>{actionBusy ? 'Updating Status...' : 'Mark Ready to Ride'}</span>
+        </button>
+      );
+    }
+
+    if (isLeader && !isTripActive) {
       return (
         <button
           type="button"
@@ -115,6 +181,29 @@ export default function MobileBottomSheet({
           <Navigation className="w-4 h-4 shrink-0" />
           <span>{actionBusy ? 'Starting Convoy...' : 'Start Convoy Ride ->'}</span>
         </button>
+      );
+    }
+
+    if (isLeader && isTripActive && onEndTrip) {
+      return (
+        <div className="grid grid-cols-2 gap-2.5">
+          <Link
+            href="/dashboard/route"
+            className="min-h-[48px] py-3.5 px-3 rounded-xl bg-[#0EA5E9] hover:bg-sky-400 text-black text-sm font-semibold tracking-tight flex items-center justify-center gap-2 transition-colors"
+          >
+            <RouteIcon className="w-4 h-4 shrink-0" />
+            <span>Open Route</span>
+          </Link>
+          <button
+            type="button"
+            onClick={onEndTrip}
+            disabled={actionBusy}
+            className="min-h-[48px] py-3.5 px-3 rounded-xl bg-[#EF4444] hover:bg-red-500 disabled:opacity-60 text-white text-sm font-semibold tracking-tight flex items-center justify-center gap-2 transition-colors"
+          >
+            <Flag className="w-4 h-4 shrink-0" />
+            <span>End Trip</span>
+          </button>
+        </div>
       );
     }
 
@@ -150,9 +239,11 @@ export default function MobileBottomSheet({
           <div className="flex items-start gap-2.5 min-w-0 flex-1">
             <div
               className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 ${
-                isMeetupStage
-                  ? 'bg-[#F59E0B]/10 border-[#F59E0B]/30 text-[#F59E0B]'
-                  : 'bg-white/[0.05] border-white/[0.08] text-white'
+                isTripActive
+                  ? 'bg-[#10B981]/10 border-[#10B981]/30 text-[#10B981]'
+                  : isMeetupStage
+                    ? 'bg-[#F59E0B]/10 border-[#F59E0B]/30 text-[#F59E0B]'
+                    : 'bg-white/[0.05] border-white/[0.08] text-white'
               }`}
             >
               {isMeetupStage ? (
@@ -165,7 +256,11 @@ export default function MobileBottomSheet({
               <div className="flex items-center gap-2">
                 <span
                   className={`text-[11px] font-medium uppercase tracking-wider ${
-                    isMeetupStage ? 'text-[#F59E0B]' : 'text-zinc-400'
+                    isTripActive
+                      ? 'text-[#10B981]'
+                      : isMeetupStage
+                        ? 'text-[#F59E0B]'
+                        : 'text-zinc-400'
                   }`}
                 >
                   {stageLabel}
@@ -179,14 +274,19 @@ export default function MobileBottomSheet({
                   Destination: {group.destination}
                 </p>
               )}
+              {!isMeetupStage && group.trip?.distanceKm > 0 && (
+                <p className="text-xs text-zinc-400 truncate mt-0.5 tabular-nums">
+                  {group.trip.distanceKm.toFixed(1)} km · ~{group.trip.durationMin} min
+                </p>
+              )}
             </div>
           </div>
 
-          {/* Right: Readiness count + Speed + Expand Chevron */}
+          {/* Right: Readiness/Health + Speed + Expand Chevron */}
           <div className="flex items-center gap-2 shrink-0">
             <div className="text-right">
               <div className="text-xs font-semibold tabular-nums text-white">
-                {readyCount}/{totalCount} Ready
+                {isTripActive ? `Health ${healthScore}` : `${readyCount}/${totalCount} Ready`}
               </div>
               <div className="text-[11px] font-mono tabular-nums text-zinc-400">
                 {currentSpeedKmh} km/h
@@ -207,14 +307,96 @@ export default function MobileBottomSheet({
           </div>
         </div>
 
+        {actionError && (
+          <div className="rounded-xl bg-red-950/40 border border-red-500/30 px-3 py-2 text-xs text-red-300 flex items-center gap-2">
+            <AlertTriangle className="w-3.5 h-3.5 text-[#EF4444] shrink-0" />
+            <span className="truncate">{actionError}</span>
+          </div>
+        )}
+
         {/* Single Full-Width CTA */}
         <div>{renderPrimaryCTA()}</div>
       </div>
 
       {/* Expandable Convoy Details */}
       {expanded && (
-        <div className="px-4 pb-5 pt-3 border-t border-white/[0.08] max-h-[50dvh] overflow-y-auto space-y-4">
-          {/* Clean Monochrome Readiness Bar (no truncation) */}
+        <div className="px-4 pb-5 pt-3 border-t border-white/[0.08] max-h-[52dvh] overflow-y-auto space-y-4">
+          {/* GPS Sharing + Group Health Row */}
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="rounded-xl bg-[#18181b] border border-white/[0.08] px-3 py-2.5 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-[11px] text-zinc-500">Location Sharing</p>
+                <p
+                  className={`text-xs font-semibold truncate ${
+                    gpsStatus === 'permission_denied' || gpsStatus === 'unavailable'
+                      ? 'text-[#EF4444]'
+                      : isTracking
+                        ? 'text-[#10B981]'
+                        : 'text-zinc-300'
+                  }`}
+                >
+                  {gpsSummary}
+                </p>
+              </div>
+              {onToggleTracking && (
+                <button
+                  type="button"
+                  onClick={onToggleTracking}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors shrink-0 ${
+                    isTracking
+                      ? 'bg-[#10B981]/10 border-[#10B981]/30 text-[#10B981] hover:bg-[#10B981]/20'
+                      : 'bg-white text-black border-white hover:bg-zinc-200'
+                  }`}
+                >
+                  {isTracking ? 'Pause' : 'Share'}
+                </button>
+              )}
+            </div>
+
+            <Link
+              href="/dashboard/trip"
+              className="rounded-xl bg-[#18181b] hover:bg-zinc-800 border border-white/[0.08] px-3 py-2.5 flex items-center justify-between gap-2 transition-colors"
+            >
+              <div className="min-w-0">
+                <p className="text-[11px] text-zinc-500">Convoy Health</p>
+                <p className="text-xs font-semibold text-white truncate tabular-nums">
+                  {healthScore}/100 · {healthLabel}
+                </p>
+              </div>
+              <Activity className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
+            </Link>
+          </div>
+
+          {/* Quick Convoy Pins / Actions */}
+          {onQuickAction && (
+            <div className="space-y-1.5">
+              <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                Quick Convoy Signals
+              </span>
+              <div className="grid grid-cols-4 gap-2">
+                {(
+                  [
+                    { id: 'fuel_stop', emoji: '⛽', label: 'Fuel' },
+                    { id: 'hazard_flat', emoji: '⚠️', label: 'Hazard' },
+                    { id: 'quick_break', emoji: '☕', label: 'Break' },
+                    { id: 'drop_pin', emoji: '📍', label: 'Pin' },
+                  ] as const
+                ).map((qa) => (
+                  <button
+                    key={qa.id}
+                    type="button"
+                    onClick={() => onQuickAction(qa.id)}
+                    className="rounded-xl bg-[#18181b] hover:bg-zinc-800 border border-white/[0.08] py-2 px-1 flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-zinc-200 transition-colors active:scale-95"
+                  >
+                    <span className="text-sm leading-none">{qa.emoji}</span>
+                    <span>{qa.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Clean Monochrome Readiness Bar */}
           <div className="rounded-2xl bg-[#18181b] border border-white/[0.08] p-3.5 space-y-2">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <span className="text-xs font-semibold text-white">
@@ -259,7 +441,7 @@ export default function MobileBottomSheet({
               <div className="min-w-0">
                 <p className="text-[11px] text-zinc-500">Navigation</p>
                 <p className="text-xs font-semibold text-white truncate">
-                  Route & Meetup
+                  Route &amp; Meetup
                 </p>
               </div>
               <RouteIcon className="w-3.5 h-3.5 text-[#0EA5E9] shrink-0" />
@@ -281,7 +463,14 @@ export default function MobileBottomSheet({
             </div>
             <div className="space-y-1.5">
               {group.members.map((member) => {
-                const isMemberArrived = member.arrivalStatus === 'ARRIVED';
+                const isMemberReady = isReadyOrArrived(member.arrivalStatus);
+                const badgeText =
+                  member.arrivalStatus === 'READY'
+                    ? 'Ready'
+                    : member.arrivalStatus === 'ARRIVED'
+                      ? 'Arrived'
+                      : 'En Route';
+                const hasCoords = member.lat !== 0 || member.lng !== 0;
                 return (
                   <div
                     key={member.id}
@@ -305,17 +494,27 @@ export default function MobileBottomSheet({
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
+                      {onFocusMember && hasCoords && (
+                        <button
+                          type="button"
+                          onClick={() => onFocusMember(member.id)}
+                          title="Locate rider on map"
+                          className="p-1 rounded-md bg-black/40 border border-white/[0.06] text-zinc-400 hover:text-white transition-colors"
+                        >
+                          <LocateFixed className="w-3 h-3" />
+                        </button>
+                      )}
                       <span className="text-xs font-mono tabular-nums text-zinc-300 bg-black/40 border border-white/[0.06] px-2 py-0.5 rounded-md">
                         {member.speedKmh} km/h
                       </span>
                       <span
                         className={`text-[11px] font-medium px-2 py-0.5 rounded-md border ${
-                          isMemberArrived
+                          isMemberReady
                             ? 'bg-[#10B981]/10 border-[#10B981]/30 text-[#10B981]'
                             : 'bg-zinc-900 border-white/[0.08] text-zinc-400'
                         }`}
                       >
-                        {isMemberArrived ? 'Ready' : 'En Route'}
+                        {badgeText}
                       </span>
                     </div>
                   </div>
@@ -323,6 +522,27 @@ export default function MobileBottomSheet({
               })}
             </div>
           </div>
+
+          {/* Leader End / Cancel Rally OR Member Leave Rally Control */}
+          {onEndTrip &&
+            group.tripStatus !== 'COMPLETED' &&
+            group.tripStatus !== 'CANCELLED' && (
+              <button
+                type="button"
+                onClick={onEndTrip}
+                disabled={actionBusy}
+                className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-red-950/30 hover:bg-red-950/50 border border-red-500/30 text-[#EF4444] text-xs font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+              >
+                <Flag className="w-3.5 h-3.5" />
+                <span>
+                  {isLeader
+                    ? isTripActive
+                      ? 'End Trip'
+                      : 'Cancel Rally'
+                    : 'Leave Rally'}
+                </span>
+              </button>
+            )}
         </div>
       )}
     </section>

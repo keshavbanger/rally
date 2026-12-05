@@ -44,8 +44,9 @@ import { ApiError } from '@/lib/api/errors';
 import type { ApiAlert, ApiGroup, ApiGroupMember, ApiSOSEvent, ApiTrip, DashboardResponse } from '@/lib/api/types';
 import { TripSocket } from '@/lib/ws/client';
 import type { ConnectionStatus, ServerMessage, TripStateMember } from '@/lib/ws/types';
-import type { AlertItem, AlertType as MockAlertType, CreateGroupInput, Group, Member, RiskAssessment, SafetyStatus, TripSummary } from '@/lib/mock/types';
+import type { AlertItem, AlertType as MockAlertType, CreateGroupInput, DroppedPin, Group, Member, RiskAssessment, SafetyStatus, TripSummary } from '@/lib/mock/types';
 import type { GroupService } from '@/lib/mock/groupService';
+import { settingsService } from '@/lib/mock/settingsService';
 import { saveTripSummary } from '@/lib/mock/tripHistoryService';
 import { enqueueLocation } from '@/lib/offlineStore';
 
@@ -92,6 +93,7 @@ class RallyGroupService implements GroupService {
   private livePositions = new Map<string, TripStateMember>();
   private activeAlerts: ApiAlert[] = [];
   private activeSOS: ApiSOSEvent[] = [];
+  private droppedPins: DroppedPin[] = [];
   private lastDashboard: DashboardResponse | null = null;
 
   private socket: TripSocket | null = null;
@@ -129,13 +131,10 @@ class RallyGroupService implements GroupService {
       meetup_longitude: input.meetupLng,
       join_code: input.joinCode,
       max_members: input.maxMembers,
+      category: input.category,
+      departure_at: input.departureAt,
     });
-    let trip = await tripsApi.createTrip(apiGroup.id, { destination_name: cleanDest });
-    try {
-      trip = await tripsApi.startTrip(trip.id);
-    } catch (startErr) {
-      console.warn('Could not auto-start trip on group create:', startErr);
-    }
+    const trip = await tripsApi.createTrip(apiGroup.id, { destination_name: cleanDest });
     await this.attachToTrip(apiGroup, trip);
     return this.requireGroup();
   }
@@ -164,7 +163,6 @@ class RallyGroupService implements GroupService {
     if (!trip && this.currentUserId && apiGroup.leader_id === this.currentUserId) {
       try {
         trip = await tripsApi.createTrip(apiGroup.id, { destination_name: apiGroup.destination_name ?? undefined });
-        trip = await tripsApi.startTrip(trip.id);
       } catch (tripErr) {
         console.warn('Could not auto-create trip on join:', tripErr);
       }
@@ -353,6 +351,9 @@ class RallyGroupService implements GroupService {
       if (this.apiTrip.status === 'CREATED') {
         const started = await tripsApi.startTrip(this.apiTrip.id);
         this.apiTrip = started;
+        if (this.apiGroup) {
+          this.apiGroup = { ...this.apiGroup, session_status: 'ACTIVE' };
+        }
       }
       this.connectSocket();
       await this.refresh(true);
@@ -624,17 +625,9 @@ class RallyGroupService implements GroupService {
 
     let ended = this.apiTrip;
     if (this.apiTrip.status === 'ACTIVE') {
-      try {
-        ended = await tripsApi.endTrip(this.apiTrip.id);
-      } catch (err) {
-        console.warn('Failed to end active trip on backend:', err);
-      }
+      ended = await tripsApi.endTrip(this.apiTrip.id);
     } else if (this.apiTrip.status === 'CREATED') {
-      try {
-        ended = await tripsApi.cancelTrip(this.apiTrip.id);
-      } catch (err) {
-        console.warn('Failed to cancel created trip on backend:', err);
-      }
+      ended = await tripsApi.cancelTrip(this.apiTrip.id);
     }
 
     const [analytics, insights] = await Promise.all([
@@ -648,6 +641,27 @@ class RallyGroupService implements GroupService {
     saveTripSummary(summary);
     await this.teardown();
     return summary;
+  }
+
+  async cancelRally(): Promise<void> {
+    if (!this.apiTrip && this.apiGroup) {
+      const found = await this.findRelevantTrip(this.apiGroup.id);
+      if (found) {
+        this.apiTrip = found;
+      } else {
+        try {
+          this.apiTrip = await tripsApi.createTrip(this.apiGroup.id, {
+            destination_name: this.apiGroup.destination_name ?? undefined,
+          });
+        } catch (err) {
+          console.warn('Could not create trip record to cancel:', err);
+        }
+      }
+    }
+    if (this.apiTrip && this.apiTrip.status === 'CREATED') {
+      await tripsApi.cancelTrip(this.apiTrip.id);
+    }
+    await this.teardown();
   }
 
   subscribe(listener: (group: Group | null) => void): () => void {
@@ -711,6 +725,7 @@ class RallyGroupService implements GroupService {
     }
     try {
       const groups = await groupsApi.listMyGroups();
+      let unstartedGroup: ApiGroup | null = null;
       for (const g of groups) {
         const fullGroup = await groupsApi.getGroup(g.id).catch(() => null);
         if (!fullGroup) continue;
@@ -719,11 +734,18 @@ class RallyGroupService implements GroupService {
         if (trip) {
           await this.attachToTrip(fullGroup, trip);
           return;
-        } else {
-          // No active/created trip for this group — attach group state without creating an unwanted trip (M-7)
-          await this.attachGroupWithoutTrip(fullGroup);
-          return;
         }
+        if (!unstartedGroup) {
+          const history = await tripsApi.listGroupTripHistory(fullGroup.id, { limit: 1 }).catch(() => null);
+          const latestStatus = history?.items?.[0]?.status;
+          if (!latestStatus) {
+            unstartedGroup = fullGroup;
+          }
+        }
+      }
+      if (unstartedGroup) {
+        await this.attachGroupWithoutTrip(unstartedGroup, null);
+        return;
       }
       this.group = null;
     } catch (err) {
@@ -763,15 +785,6 @@ class RallyGroupService implements GroupService {
       }
     }
 
-    if (trip.status === 'CREATED' && this.currentUserId && apiGroup.leader_id === this.currentUserId) {
-      try {
-        trip = await tripsApi.startTrip(trip.id);
-        this.apiTrip = trip;
-      } catch (err) {
-        console.warn('Could not auto-start created trip in attachToTrip:', err);
-      }
-    }
-
     // Set an immediate baseline group state so requireGroup() succeeds
     // and callers/UI never see null even before the first refresh completes
     const startedAt = trip.started_at ? new Date(trip.started_at).getTime() : Date.now();
@@ -781,7 +794,9 @@ class RallyGroupService implements GroupService {
       destination: apiGroup.destination_name ?? trip.destination_name ?? 'Destination',
       destinationLat: apiGroup.destination_latitude ?? apiGroup.latitude ?? 0,
       destinationLng: apiGroup.destination_longitude ?? apiGroup.longitude ?? 0,
-      maxMembers: 5,
+      maxMembers: apiGroup.route_data?.max_members ?? 5,
+      category: apiGroup.route_data?.category ?? null,
+      departureAt: apiGroup.route_data?.departure_at ?? null,
       joinCode: apiGroup.join_code,
       createdAt: new Date(apiGroup.created_at).getTime(),
       members: [
@@ -801,10 +816,12 @@ class RallyGroupService implements GroupService {
         },
       ],
       alerts: [],
+      droppedPins: this.droppedPins,
       route: Array.isArray(apiGroup.route_data?.polyline) ? apiGroup.route_data!.polyline : [],
       waypoints: Array.isArray(apiGroup.route_data?.waypoints) ? apiGroup.route_data!.waypoints : [],
       journeyMode: (apiGroup.journey_mode as any) ?? 'DIRECT_DESTINATION',
       sessionStatus: (apiGroup.session_status as any) ?? 'CREATED',
+      tripStatus: trip.status,
       meetupName: apiGroup.meetup_name ?? null,
       meetupLat: apiGroup.meetup_latitude ?? null,
       meetupLng: apiGroup.meetup_longitude ?? null,
@@ -868,7 +885,10 @@ class RallyGroupService implements GroupService {
     void this.socket.connect();
   }
 
-  private async attachGroupWithoutTrip(fullGroup: ApiGroup): Promise<void> {
+  private async attachGroupWithoutTrip(
+    fullGroup: ApiGroup,
+    latestTripStatus: 'COMPLETED' | 'CANCELLED' | null = null
+  ): Promise<void> {
     await this.teardownSocketAndTimer();
     this.apiGroup = fullGroup;
     this.apiTrip = null;
@@ -902,7 +922,9 @@ class RallyGroupService implements GroupService {
       destination: fullGroup.destination_name ?? 'Destination',
       destinationLat: fullGroup.destination_latitude ?? fullGroup.latitude ?? 0,
       destinationLng: fullGroup.destination_longitude ?? fullGroup.longitude ?? 0,
-      maxMembers: Math.max(effectiveMembers.length, 5),
+      maxMembers: fullGroup.route_data?.max_members ?? Math.max(effectiveMembers.length, 5),
+      category: fullGroup.route_data?.category ?? null,
+      departureAt: fullGroup.route_data?.departure_at ?? null,
       joinCode: fullGroup.join_code,
       createdAt: new Date(fullGroup.created_at).getTime(),
       members: effectiveMembers.map((m) => ({
@@ -920,10 +942,15 @@ class RallyGroupService implements GroupService {
         lastSeen: 'Just now',
       })),
       alerts: [],
+      droppedPins: this.droppedPins,
       route: Array.isArray(fullGroup.route_data?.polyline) ? fullGroup.route_data!.polyline : [],
       waypoints: Array.isArray(fullGroup.route_data?.waypoints) ? fullGroup.route_data!.waypoints : [],
       journeyMode: (fullGroup.journey_mode as any) ?? 'DIRECT_DESTINATION',
-      sessionStatus: (fullGroup.session_status as any) ?? 'CREATED',
+      sessionStatus:
+        latestTripStatus === 'COMPLETED' || latestTripStatus === 'CANCELLED'
+          ? 'CREATED'
+          : ((fullGroup.session_status as any) ?? 'CREATED'),
+      tripStatus: latestTripStatus,
       meetupName: fullGroup.meetup_name ?? null,
       meetupLat: fullGroup.meetup_latitude ?? null,
       meetupLng: fullGroup.meetup_longitude ?? null,
@@ -1241,8 +1268,37 @@ class RallyGroupService implements GroupService {
       case 'readiness_updated':
         void this.refresh(true);
         break;
+      case 'quick_action': {
+        const qa = (message as any).data;
+        if (qa && qa.latitude != null && qa.longitude != null) {
+          const lat = Number(qa.latitude);
+          const lng = Number(qa.longitude);
+          if (Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0)) {
+            const sender = this.group?.members.find((m) => m.id === qa.user_id);
+            const pin: DroppedPin = {
+              id: qa.id || `qa-${Date.now()}`,
+              userId: qa.user_id,
+              userName: sender?.name || 'Rider',
+              action: qa.action,
+              label: qa.label || 'Pin',
+              emoji: qa.emoji || '📍',
+              lat,
+              lng,
+              createdAt: qa.created_at ? Date.parse(qa.created_at) : Date.now(),
+            };
+            this.droppedPins = [pin, ...this.droppedPins.filter((p) => p.id !== pin.id)].slice(0, 15);
+            this.rebuildGroup();
+          }
+        }
+        try {
+          triggerAlertSound(qa?.id || `qa-${Date.now()}`, 'WARNING');
+        } catch {
+          // non-blocking
+        }
+        break;
+      }
       case 'trip_ended':
-        void this.refresh(true);
+        void this.teardown();
         break;
       default:
         break;
@@ -1499,15 +1555,19 @@ class RallyGroupService implements GroupService {
       destinationLng: this.apiGroup?.destination_longitude ?? this.apiGroup?.longitude ?? this.group?.destinationLng ?? 0,
       journeyMode: (this.apiGroup?.journey_mode as any) ?? this.group?.journeyMode ?? 'DIRECT_DESTINATION',
       sessionStatus: (this.apiGroup?.session_status as any) ?? this.group?.sessionStatus ?? 'CREATED',
+      tripStatus: this.apiTrip?.status ?? this.group?.tripStatus ?? null,
       meetupName: this.apiGroup?.meetup_name ?? this.group?.meetupName ?? null,
       meetupLat: this.apiGroup?.meetup_latitude ?? this.group?.meetupLat ?? null,
       meetupLng: this.apiGroup?.meetup_longitude ?? this.group?.meetupLng ?? null,
-      maxMembers: Math.max(members.length, 5),
+      maxMembers: this.apiGroup?.route_data?.max_members ?? this.group?.maxMembers ?? Math.max(members.length, 5),
+      category: this.apiGroup?.route_data?.category ?? this.group?.category ?? null,
+      departureAt: this.apiGroup?.route_data?.departure_at ?? this.group?.departureAt ?? null,
       joinCode: this.apiGroup?.join_code ?? this.group?.joinCode ?? '',
       createdAt: this.apiGroup ? new Date(this.apiGroup.created_at).getTime() : (this.group?.createdAt ?? Date.now()),
       members,
       alerts,
       activeSOS: this.activeSOS,
+      droppedPins: this.droppedPins,
       groupHealth: dashboard?.group_health ?? null,
       route: (this.group?.route && this.group.route.length > 0)
         ? this.group.route
@@ -1627,6 +1687,8 @@ class RallyGroupService implements GroupService {
     this.apiTrip = null;
     this.livePositions.clear();
     this.activeAlerts = [];
+    this.activeSOS = [];
+    this.droppedPins = [];
     this.lastDashboard = null;
     this.routeLoadedForTrip = null;
     this.group = null;
@@ -1654,7 +1716,9 @@ class RallyGroupService implements GroupService {
     recorded_at?: string | null;
     timestamp?: number | string | null;
   }): void {
-    if (this.group?.paused) return;
+    if (!this.group || this.group.paused) return;
+    if (this.group.tripStatus === 'COMPLETED' || this.group.tripStatus === 'CANCELLED') return;
+    if (!settingsService.get().location.sharing) return;
     const recordedAt = data.recorded_at ?? (data.timestamp ? new Date(data.timestamp).toISOString() : new Date().toISOString());
 
     const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
@@ -1690,6 +1754,33 @@ class RallyGroupService implements GroupService {
       latitude: options?.latitude ?? null,
       longitude: options?.longitude ?? null,
     });
+    if (options?.latitude != null && options?.longitude != null) {
+      const lat = Number(options.latitude);
+      const lng = Number(options.longitude);
+      if (Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0)) {
+        const defaultLabels: Record<string, [string, string]> = {
+          fuel_stop: ['Need Fuel Stop', '⛽'],
+          hazard_flat: ['Hazard / Flat Tyre', '⚠️'],
+          quick_break: ['Quick Break (5m)', '☕'],
+          drop_pin: ['Drop Pin', '📍'],
+        };
+        const [defLabel, defEmoji] = defaultLabels[action] ?? ['Pin', '📍'];
+        const me = this.group?.members.find((m) => m.isCurrentUser);
+        const pin: DroppedPin = {
+          id: `qa-local-${Date.now()}`,
+          userId: this.currentUserId ?? undefined,
+          userName: me?.name ?? 'You',
+          action,
+          label: options.label || defLabel,
+          emoji: options.emoji || defEmoji,
+          lat,
+          lng,
+          createdAt: Date.now(),
+        };
+        this.droppedPins = [pin, ...this.droppedPins].slice(0, 15);
+        this.rebuildGroup();
+      }
+    }
   }
 
   /** The most recent dashboard response backing the current `group` —
