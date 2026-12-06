@@ -339,6 +339,7 @@ async def group_websocket(websocket: WebSocket, group_id: uuid.UUID) -> None:
                 scope_id=scope_str,
                 rate_limiter=rate_limiter,
                 general_rate_limiter=general_rate_limiter,
+                db_factory=SessionLocal,
             )
             await websocket.send_json(response)
 

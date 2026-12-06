@@ -344,11 +344,17 @@ async def publish_event(
             msg_dict = message
 
     envelope = {"message": msg_dict, "exclude_user_id": exclude_user_id}
+    scope_str = str(trip_id)
+
     if redis is not None and hasattr(redis, "publish"):
         try:
-            await redis.publish(trip_channel(str(trip_id)), json.dumps(envelope))
+            await redis.publish(trip_channel(scope_str), json.dumps(envelope))
+            return
         except Exception as exc:
-            logger.warning("Redis publish failed for trip %s, falling back to local broadcast: %s", trip_id, exc)
-            await manager.broadcast_to_trip(str(trip_id), msg_dict, exclude_user_id=exclude_user_id)
-    else:
-        await manager.broadcast_to_trip(str(trip_id), msg_dict, exclude_user_id=exclude_user_id)
+            logger.warning(
+                "Redis publish failed for scope %s, falling back to local broadcast: %s",
+                scope_str,
+                exc,
+            )
+
+    await manager.broadcast_to_trip(scope_str, msg_dict, exclude_user_id=exclude_user_id)

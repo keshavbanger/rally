@@ -1010,9 +1010,14 @@ class RallyGroupService implements GroupService {
   }
 
   private handleSocketMessage(message: ServerMessage): void {
-    // Forward to useRealtime subscribers first, before internal processing,
-    // so UI can react to the raw message while the service updates state.
-    this.messageListeners.forEach((listener) => listener(message));
+    // Forward to useRealtime / GlobalRallyContext subscribers safely
+    this.messageListeners.forEach((listener) => {
+      try {
+        listener(message);
+      } catch (err) {
+        console.error('[RallyGroupService] Error in messageListener:', err);
+      }
+    });
     switch (message.type as string) {
       case 'trip_state':
         for (const member of (message as any).data.members) {
@@ -1337,6 +1342,9 @@ class RallyGroupService implements GroupService {
         }
         break;
       }
+      case 'chat_message':
+      case 'chat_message_ack':
+        break;
       case 'trip_ended':
         void this.teardown();
         break;
@@ -1842,7 +1850,14 @@ class RallyGroupService implements GroupService {
   sendChatMessage(text: string): void {
     const clean = text.trim();
     if (!clean) return;
-    this.socket?.sendChatMessage(clean);
+    if (!this.socket && (this.apiGroup || this.group)) {
+      this.connectSocket();
+    }
+    if (!this.socket) {
+      console.warn('[RallyGroupService] Cannot send chat message: WebSocket is not connected.');
+      return;
+    }
+    this.socket.sendChatMessage(clean);
   }
 
   /** The most recent dashboard response backing the current `group` —

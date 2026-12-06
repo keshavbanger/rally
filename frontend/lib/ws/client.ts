@@ -33,6 +33,7 @@ export class TripSocket {
   private getToken: () => Promise<string | null>;
   private ws: WebSocket | null = null;
   private status: ConnectionStatus = 'DISCONNECTED';
+  private pendingMessages: ClientMessage[] = [];
   private listeners = new Set<Listener>();
   private statusListeners = new Set<StatusListener>();
   private reconnectAttempt = 0;
@@ -154,6 +155,16 @@ export class TripSocket {
   private send(message: ClientMessage): void {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(message));
+      return;
+    }
+    if (message.type === 'chat_message' || message.type === 'quick_action') {
+      this.pendingMessages.push(message);
+      if (this.pendingMessages.length > 20) {
+        this.pendingMessages.shift();
+      }
+      if (!this.ws || this.ws.readyState === WebSocket.CLOSED) {
+        void this.connect();
+      }
     }
   }
 
@@ -178,6 +189,12 @@ export class TripSocket {
       this.reconnectAttempt = 0;
       this.setStatus('CONNECTED');
       this.send({ type: 'heartbeat' });
+      if (this.pendingMessages.length > 0 && ws.readyState === WebSocket.OPEN) {
+        const queued = this.pendingMessages.splice(0, this.pendingMessages.length);
+        for (const msg of queued) {
+          ws.send(JSON.stringify(msg));
+        }
+      }
       this.startHeartbeat();
       this.resetZombieTimer();
     };

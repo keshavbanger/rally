@@ -166,12 +166,79 @@ _ALLOWED_QUICK_ACTIONS = {
 }
 
 
+async def _broadcast_cross_scope(
+    *,
+    redis: Optional[Redis],
+    ctx: Any,
+    scope_id: str,
+    event: dict,
+    exclude_user_id: Optional[str],
+    db: Optional[Session] = None,
+    db_factory: Optional[Callable[[], Session]] = None,
+) -> None:
+    """Publish a real-time chat or quick_action event to both group and active trip rooms
+    so lobby/route-planner members and live-trip members always receive messages together."""
+    targets: list[str] = [str(scope_id)]
+
+    group_id = getattr(ctx, "group_id", None)
+    if group_id:
+        group_scope = f"group:{group_id}"
+        if group_scope not in targets:
+            targets.append(group_scope)
+
+    trip_id = getattr(ctx, "trip_id", None)
+    if trip_id and str(trip_id) != str(group_id):
+        trip_scope = str(trip_id)
+        if trip_scope not in targets:
+            targets.append(trip_scope)
+
+    # If originated on group scope (where ctx.trip_id == ctx.group_id), also forward
+    # to any active or created trip room belonging to this group.
+    if group_id and (str(scope_id).startswith("group:") or str(trip_id) == str(group_id)):
+        session_to_close: Optional[Session] = None
+        active_db = db
+        try:
+            if active_db is None and db_factory is not None:
+                session_to_close = db_factory()
+                active_db = session_to_close
+            if active_db is not None:
+                from app.models.enums import TripStatus
+                from app.models.trip import Trip
+
+                trip_ids = active_db.scalars(
+                    select(Trip.id).where(
+                        Trip.group_id == group_id,
+                        Trip.status.in_([TripStatus.ACTIVE, TripStatus.CREATED]),
+                    )
+                ).all()
+                for tid in trip_ids:
+                    tid_str = str(tid)
+                    if tid_str not in targets:
+                        targets.append(tid_str)
+        except Exception as exc:
+            logger.debug("Cross-scope active trip lookup skipped for group %s: %s", group_id, exc)
+        finally:
+            if session_to_close is not None:
+                try:
+                    session_to_close.close()
+                except Exception:
+                    pass
+
+    for target_scope in targets:
+        try:
+            await publish_event(redis, target_scope, event, exclude_user_id=exclude_user_id)
+        except Exception as exc:
+            logger.warning("Failed to publish %s to scope %s: %s", event.get("type"), target_scope, exc)
+
+
 async def _handle_quick_action(
     *,
     envelope: ClientEnvelope,
     redis: Optional[Redis],
     ctx: TripConnectionContext,
     scope_id: str,
+    db: Optional[Session] = None,
+    db_factory: Optional[Callable[[], Session]] = None,
 ) -> dict:
     import math
     payload = envelope.data or {}
@@ -221,6 +288,8 @@ async def _handle_chat_message(
     redis: Optional[Redis],
     ctx: Any,
     scope_id: str,
+    db: Optional[Session] = None,
+    db_factory: Optional[Callable[[], Session]] = None,
 ) -> dict:
     payload = envelope.data or {}
     text = str(payload.get("text") or "").strip()
@@ -238,10 +307,15 @@ async def _handle_chat_message(
             "created_at": created_at,
         },
     }
-    try:
-        await publish_event(redis, scope_id, event, exclude_user_id=str(ctx.user_id))
-    except Exception:
-        logger.warning("Failed to broadcast chat_message for scope %s", scope_id)
+    await _broadcast_cross_scope(
+        redis=redis,
+        ctx=ctx,
+        scope_id=scope_id,
+        event=event,
+        exclude_user_id=str(ctx.user_id),
+        db=db,
+        db_factory=db_factory,
+    )
     return {
         "type": "chat_message_ack",
         "data": {"id": msg_id, "accepted": True, "created_at": created_at},
@@ -309,10 +383,24 @@ async def handle_client_message(
         )
 
     if envelope.type == "quick_action":
-        return await _handle_quick_action(envelope=envelope, redis=redis, ctx=ctx, scope_id=str(ctx.trip_id))
+        return await _handle_quick_action(
+            envelope=envelope,
+            redis=redis,
+            ctx=ctx,
+            scope_id=str(ctx.trip_id),
+            db=db,
+            db_factory=db_factory,
+        )
 
     if envelope.type == "chat_message":
-        return await _handle_chat_message(envelope=envelope, redis=redis, ctx=ctx, scope_id=str(ctx.trip_id))
+        return await _handle_chat_message(
+            envelope=envelope,
+            redis=redis,
+            ctx=ctx,
+            scope_id=str(ctx.trip_id),
+            db=db,
+            db_factory=db_factory,
+        )
 
     return build_error(ErrorCode.INVALID_MESSAGE, f"Unknown message type: {envelope.type!r}")
 
@@ -505,6 +593,7 @@ async def handle_group_client_message(
     scope_id: str,
     rate_limiter: RateLimiter,
     general_rate_limiter: Optional[WindowRateLimiter] = None,
+    db_factory: Optional[Callable[[], Session]] = None,
 ) -> dict:
     """Group-level WebSocket message handler (presence + live location sharing
     even before a trip is created/started). Stores live locations in Redis
@@ -586,10 +675,22 @@ async def handle_group_client_message(
         return build_location_ack(recorded_at=recorded_at_iso, accepted=True)
 
     if envelope.type == "quick_action":
-        return await _handle_quick_action(envelope=envelope, redis=redis, ctx=ctx, scope_id=scope_id)
+        return await _handle_quick_action(
+            envelope=envelope,
+            redis=redis,
+            ctx=ctx,
+            scope_id=scope_id,
+            db_factory=db_factory,
+        )
 
     if envelope.type == "chat_message":
-        return await _handle_chat_message(envelope=envelope, redis=redis, ctx=ctx, scope_id=scope_id)
+        return await _handle_chat_message(
+            envelope=envelope,
+            redis=redis,
+            ctx=ctx,
+            scope_id=scope_id,
+            db_factory=db_factory,
+        )
 
     return build_error(ErrorCode.INVALID_MESSAGE, f"Unknown message type: {envelope.type!r}")
 
