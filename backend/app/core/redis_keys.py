@@ -32,6 +32,11 @@ def last_seen_key(trip_id, user_id) -> str:
     return f"trip:{trip_id}:last_seen:{user_id}"
 
 
+def group_roles_key(group_id) -> str:
+    """Redis Hash caching `user_id -> 'STATUS:ROLE'` per group (120s TTL)."""
+    return f"group:{group_id}:roles"
+
+
 def trip_channel(trip_id) -> str:
     """Redis Pub/Sub channel every FastAPI instance with local WebSocket
     connections for this trip subscribes to — the cross-instance broadcast

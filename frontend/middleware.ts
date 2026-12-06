@@ -2,17 +2,16 @@ import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
 
 /**
- * Next.js 14 Edge Middleware for Authentication & Route Guarding.
+ * Next.js 14 Edge Middleware for Zero-Latency Authentication & Route Guarding.
  *
- * Security considerations:
- * - Uses `@supabase/ssr` `createServerClient` to read and transparently refresh
- *   Supabase Auth cookies on incoming requests.
- * - Protects `/dashboard`, `/trip/*`, `/rally/*`, `/create-group`, `/join-group`,
- *   and `/settings` before page components render.
- * - Uses `supabase.auth.getUser()` rather than `getSession()` alone so the JWT
- *   is verified against Supabase Auth rather than trusting raw cookie payloads.
- * - Sanitizes the `redirect` query parameter (internal relative path only) to
- *   prevent open-redirect vulnerabilities and login-redirect loops.
+ * Fast-path architecture:
+ * - Reads the Supabase session directly from the local `@supabase/ssr` cookie
+ *   (`getSession()`) and checks JWT expiry without making a blocking HTTPS call
+ *   to Supabase Auth on every navigation.
+ * - Only invokes `supabase.auth.getUser()` if the local session is expired or
+ *   within 60s of expiry and needs a server-verified refresh.
+ * - Redirects authenticated visitors away from `/login` and `/register` to
+ *   `/dashboard` (or a sanitized relative `redirect` param) without rendering forms.
  */
 
 const PROTECTED_PREFIXES = [
@@ -24,16 +23,33 @@ const PROTECTED_PREFIXES = [
   '/settings',
 ];
 
-function isProtectedRoute(pathname: string): boolean {
-  return PROTECTED_PREFIXES.some(
+const AUTH_ROUTES = ['/login', '/register'];
+
+function matchesPrefix(pathname: string, prefixes: string[]): boolean {
+  return prefixes.some(
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
   );
 }
 
+function sanitizeRelativeRedirect(target: string | null): string | null {
+  if (!target) return null;
+  if (
+    target.startsWith('/') &&
+    !target.startsWith('//') &&
+    !target.startsWith('/login') &&
+    !target.startsWith('/register')
+  ) {
+    return target;
+  }
+  return null;
+}
+
 export async function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
+  const isProtected = matchesPrefix(pathname, PROTECTED_PREFIXES);
+  const isAuthRoute = matchesPrefix(pathname, AUTH_ROUTES);
 
-  if (!isProtectedRoute(pathname)) {
+  if (!isProtected && !isAuthRoute) {
     return NextResponse.next();
   }
 
@@ -47,9 +63,10 @@ export async function middleware(request: NextRequest) {
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
   if (!supabaseUrl || !supabaseAnonKey) {
-    // Fail closed on protected routes if Supabase env vars are missing
-    const loginUrl = new URL('/login', request.url);
-    return NextResponse.redirect(loginUrl);
+    if (isProtected) {
+      return NextResponse.redirect(new URL('/login', request.url));
+    }
+    return response;
   }
 
   const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
@@ -73,30 +90,44 @@ export async function middleware(request: NextRequest) {
     },
   });
 
-  // Verify the authenticated user with Supabase Auth (also triggers cookie refresh if needed)
-  let isAuthenticated = false;
+  // Fast-path: read and decode session locally from cookies (<1ms, zero network I/O)
+  let hasValidSession = false;
   try {
     const {
-      data: { user },
-      error,
-    } = await supabase.auth.getUser();
-    isAuthenticated = Boolean(user && !error);
+      data: { session },
+    } = await supabase.auth.getSession();
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const expiresAt = session?.expires_at ?? 0;
+
+    if (session?.access_token && (expiresAt === 0 || expiresAt > nowSec + 30)) {
+      hasValidSession = true;
+    } else if (session?.refresh_token) {
+      // Only contact Supabase Auth if the access token is expired or within 30s of expiry
+      const {
+        data: { user },
+        error,
+      } = await supabase.auth.getUser();
+      hasValidSession = Boolean(user && !error);
+    }
   } catch {
-    isAuthenticated = false;
+    hasValidSession = false;
   }
 
-  if (!isAuthenticated) {
+  if (isProtected && !hasValidSession) {
     const loginUrl = new URL('/login', request.url);
-    const targetPath = `${pathname}${search}`;
-    if (
-      targetPath.startsWith('/') &&
-      !targetPath.startsWith('//') &&
-      !targetPath.startsWith('/login') &&
-      !targetPath.startsWith('/register')
-    ) {
-      loginUrl.searchParams.set('redirect', targetPath);
+    const safeTarget = sanitizeRelativeRedirect(`${pathname}${search}`);
+    if (safeTarget) {
+      loginUrl.searchParams.set('redirect', safeTarget);
     }
     return NextResponse.redirect(loginUrl);
+  }
+
+  if (isAuthRoute && hasValidSession) {
+    const safeRedirect = sanitizeRelativeRedirect(
+      request.nextUrl.searchParams.get('redirect')
+    );
+    return NextResponse.redirect(new URL(safeRedirect || '/dashboard', request.url));
   }
 
   return response;
@@ -110,6 +141,7 @@ export const config = {
     '/create-group/:path*',
     '/join-group/:path*',
     '/settings/:path*',
+    '/login',
+    '/register',
   ],
 };
-

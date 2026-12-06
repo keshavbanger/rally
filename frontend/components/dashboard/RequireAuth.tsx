@@ -3,29 +3,32 @@
 import { useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
-import { useAuth } from '@/lib/auth/AuthProvider';
+import { getCachedAccessToken, useAuth } from '@/lib/auth/AuthProvider';
 
 /**
- * The auth-only half of RequireGroup, split out so pages that don't need
- * a live group (trip history, settings) still get the same client-side
- * "redirect to /login if there's no session" protection — every real
- * /dashboard/* page needs SOME auth gate, not just the ones that also
- * happen to need a group (Phase 13, item 4/5).
+ * Client-side auth gate that avoids flashing "Checking your session..."
+ * whenever a user/cached token or auth cookie already exists.
  */
 export default function RequireAuth({ children }: { children: React.ReactNode }) {
   const router = useRouter();
-  const { user, loading: authLoading } = useAuth();
+  const { user, accessToken, loading: authLoading } = useAuth();
   const redirectedRef = useRef(false);
 
+  const hasSessionCookie =
+    typeof document !== 'undefined' && /sb-[a-z0-9-]+-auth-token/i.test(document.cookie);
+  const hasOptimisticSession = Boolean(
+    user || accessToken || getCachedAccessToken() || hasSessionCookie
+  );
+
   useEffect(() => {
-    if (!authLoading && !user && !redirectedRef.current) {
+    if (!authLoading && !user && !getCachedAccessToken() && !redirectedRef.current) {
       redirectedRef.current = true;
       const redirect = typeof window !== 'undefined' ? window.location.pathname : '/dashboard';
       router.replace(`/login?redirect=${encodeURIComponent(redirect)}`);
     }
   }, [authLoading, user, router]);
 
-  if (authLoading || (!user && typeof window !== 'undefined')) {
+  if (!hasOptimisticSession && (authLoading || (!user && typeof window !== 'undefined'))) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center gap-3 text-muted-foreground">
         <Loader2 className="w-6 h-6 animate-spin" />

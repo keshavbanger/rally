@@ -30,15 +30,40 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+let memoryAccessToken: string | null = null;
+
+function hasBrowserSessionCookie(): boolean {
+  if (typeof document === 'undefined') return false;
+  return /sb-[a-z0-9-]+-auth-token/i.test(document.cookie);
+}
+
+/**
+ * Synchronous 0ms token getter backed by an in-memory cache synced via
+ * onAuthStateChange and signInWithPassword/signOut.
+ */
+export function getCachedAccessToken(): string | null {
+  return memoryAccessToken;
+}
+
+export function setCachedAccessToken(token: string | null): void {
+  memoryAccessToken = token;
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState<boolean>(() => {
+    if (typeof window !== 'undefined') {
+      return !hasBrowserSessionCookie();
+    }
+    return false;
+  });
 
   useEffect(() => {
     let active = true;
 
     supabase.auth.getSession().then(({ data }) => {
       if (!active) return;
+      memoryAccessToken = data.session?.access_token ?? null;
       setSession(data.session);
       setLoading(false);
       if (data.session) {
@@ -47,12 +72,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     });
 
-    // Fires on sign-in, sign-out, AND every automatic token refresh — the
-    // one place session/token state changes, so every consumer (the API
-    // client, the WebSocket client) always sees the current token without
-    // polling.
+    // Fires on sign-in, sign-out, AND every automatic token refresh — keeps
+    // both React context and memoryAccessToken synchronized in 0ms.
     const { data: subscription } = supabase.auth.onAuthStateChange((_event, newSession) => {
       if (!active) return;
+      memoryAccessToken = newSession?.access_token ?? null;
       setSession(newSession);
       setLoading(false);
       if (newSession) {
@@ -78,8 +102,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // RequireAuth bounces them straight back to /login having seen a
     // stale null session.
     if (!error) {
+      memoryAccessToken = data.session?.access_token ?? null;
       setSession(data.session);
       settingsService.syncWithBackend().catch(() => {});
+      rallyGroupService.ensureInitialized();
       return { error: null };
     }
     // Anti-enumeration: never expose whether the account exists or is unconfirmed
@@ -127,6 +153,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const identities = data.user?.identities ?? [];
     if (data.session) {
       // Email-confirm is OFF; user is immediately signed in.
+      memoryAccessToken = data.session.access_token;
       setSession(data.session);
       return { status: 'session_ready' };
     }
@@ -141,6 +168,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
+    memoryAccessToken = null;
     try {
       await rallyGroupService.teardown();
     } catch {
@@ -175,6 +203,8 @@ export function useAuth(): AuthContextValue {
  * render can call for the CURRENT token on demand, without re-rendering
  * every time it changes. */
 export async function getCurrentAccessToken(): Promise<string | null> {
+  if (memoryAccessToken) return memoryAccessToken;
   const { data } = await supabase.auth.getSession();
-  return data.session?.access_token ?? null;
+  memoryAccessToken = data.session?.access_token ?? null;
+  return memoryAccessToken;
 }

@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase/client';
+import { getCachedAccessToken, setCachedAccessToken } from '@/lib/auth/AuthProvider';
 import { env, API_V1 } from '@/lib/env';
 import { ApiError, NetworkError, type BackendErrorBody } from './errors';
 
@@ -38,14 +39,34 @@ function buildUrl(path: string, query?: RequestOptions['query']): string {
 }
 
 async function getAccessToken(): Promise<string | null> {
+  const mem = getCachedAccessToken();
+  if (mem) return mem;
   const { data } = await supabase.auth.getSession();
-  return data.session?.access_token ?? null;
+  const token = data.session?.access_token ?? null;
+  setCachedAccessToken(token);
+  return token;
 }
 
+let refreshInFlight: Promise<string | null> | null = null;
+
 async function refreshAccessToken(): Promise<string | null> {
-  const { data, error } = await supabase.auth.refreshSession();
-  if (error) return null;
-  return data.session?.access_token ?? null;
+  if (refreshInFlight) return refreshInFlight;
+  refreshInFlight = supabase.auth
+    .refreshSession()
+    .then(({ data, error }) => {
+      if (error) {
+        setCachedAccessToken(null);
+        return null;
+      }
+      const next = data.session?.access_token ?? null;
+      setCachedAccessToken(next);
+      return next;
+    })
+    .catch(() => null)
+    .finally(() => {
+      refreshInFlight = null;
+    });
+  return refreshInFlight;
 }
 
 async function parseErrorBody(response: Response): Promise<BackendErrorBody['error']> {

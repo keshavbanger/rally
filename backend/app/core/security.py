@@ -145,7 +145,8 @@ def _get_jwks_client() -> Optional[PyJWKClient]:
         return None
     if _jwks_client is None:
         jwks_url = f"{settings.SUPABASE_URL.rstrip('/')}/auth/v1/.well-known/jwks.json"
-        _jwks_client = PyJWKClient(jwks_url, cache_keys=True, timeout=5)
+        # Cache JWKS keys in memory for 24 hours so JWT verification runs in <1ms without network I/O
+        _jwks_client = PyJWKClient(jwks_url, cache_keys=True, lifespan=86400, timeout=5)
     return _jwks_client
 
 

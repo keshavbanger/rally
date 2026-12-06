@@ -90,6 +90,8 @@ export default function LoginPage() {
           destination = redirectParam;
         }
       }
+      // Synchronize Next.js Server Components & Edge Middleware cookies before navigating
+      router.refresh();
       router.replace(destination);
       // Fallback: if client-side navigation stalls or middleware redirects back, clear spinner
       setTimeout(() => setLoading(false), 4000);

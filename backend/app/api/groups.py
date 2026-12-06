@@ -10,7 +10,11 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.rate_limit import rate_limit_by_user
 from app.dependencies.auth import get_current_user_id
-from app.dependencies.group import require_group_member, require_group_leader
+from app.dependencies.group import (
+    invalidate_group_role_cache,
+    require_group_leader,
+    require_group_member,
+)
 from app.models.group_member import GroupMember
 from app.schemas.group import (
     GroupCreate,
@@ -131,6 +135,7 @@ async def join_group_endpoint(
     group_service.join_group."""
     uid = uuid.UUID(user_id)
     group = await run_in_threadpool(group_service.join_group, db, uid, join_data.join_code)
+    await invalidate_group_role_cache(group.id, uid)
     await _broadcast_membership_event(db, group.id, "member_joined", uid)
     return group
 
@@ -174,6 +179,7 @@ async def leave_group_endpoint(
 ):
     """Leave the group. Leader must transfer leadership first."""
     await run_in_threadpool(group_service.leave_group, db, group_id, member.user_id)
+    await invalidate_group_role_cache(group_id, member.user_id)
     await _broadcast_membership_event(db, group_id, "member_left", member.user_id, disconnect_user=True)
 
 
@@ -186,6 +192,7 @@ async def remove_member_endpoint(
 ):
     """Remove a member from the group. Must be the leader."""
     await run_in_threadpool(group_service.remove_member, db, group_id, target_user_id, leader.user_id)
+    await invalidate_group_role_cache(group_id, target_user_id)
     await _broadcast_membership_event(db, group_id, "member_removed", target_user_id, disconnect_user=True)
 
 
@@ -306,14 +313,21 @@ def transition_session_status_endpoint(
 
 
 @router.post("/{group_id}/transfer-leadership", status_code=status.HTTP_204_NO_CONTENT)
-def transfer_leadership_endpoint(
+async def transfer_leadership_endpoint(
     group_id: uuid.UUID,
     request: TransferLeadershipRequest,
     leader: GroupMember = Depends(require_group_leader),
     db: Session = Depends(get_db),
 ):
     """Transfer leadership to another active member. Must be current leader."""
-    group_service.transfer_leadership(db, group_id, leader.user_id, request.new_leader_id)
+    await run_in_threadpool(
+        group_service.transfer_leadership,
+        db,
+        group_id,
+        leader.user_id,
+        request.new_leader_id,
+    )
+    await invalidate_group_role_cache(group_id, leader.user_id, request.new_leader_id)
 
 
 @router.post("/{group_id}/meetup", response_model=GroupResponse)

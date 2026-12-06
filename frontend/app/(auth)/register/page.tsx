@@ -131,6 +131,7 @@ export default function RegisterPage() {
     switch (outcome.status) {
       case 'session_ready':
         // Email confirmation is disabled — user is immediately signed in.
+        router.refresh();
         router.push('/create-group');
         return; // keep loading spinner while navigating
 
