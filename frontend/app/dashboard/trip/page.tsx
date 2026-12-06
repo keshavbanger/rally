@@ -11,6 +11,7 @@ import {
   Flag,
   Layers,
   LocateFixed,
+  MessageSquare,
   Siren,
 } from 'lucide-react';
 import { useGroup } from '@/hooks/useGroup';
@@ -19,6 +20,7 @@ import { useRealtime } from '@/hooks/useRealtime';
 import { friendlyErrorMessage } from '@/lib/api/errors';
 import { settingsService } from '@/lib/mock/settingsService';
 import ConfirmModal from '@/components/dashboard/ConfirmModal';
+import NotificationCenter from '@/components/dashboard/NotificationCenter';
 import { useGlobalRally } from '@/components/dashboard/GlobalRallyContext';
 import SOSBanner from '@/components/dashboard/SOSBanner';
 import MobileBottomSheet, { type QuickActionKind } from '@/components/dashboard/MobileBottomSheet';
@@ -50,7 +52,7 @@ export default function LiveTripPage() {
     key?: string | number;
   } | null>(null);
 
-  const { actionMode, openModal } = useGlobalRally();
+  const { actionMode, openModal, setChatOpen, unreadChatCount } = useGlobalRally();
 
   // Emergency SOS modal state
   const [sosOpen, setSosOpen] = useState(false);
@@ -237,11 +239,28 @@ export default function LiveTripPage() {
               </div>
             </button>
 
-            {/* Right: Speed Chip + SOS Button */}
-            <div className="flex items-center gap-2 shrink-0">
+            {/* Right: Speed Chip + Chat + Notifications + SOS Button */}
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               <div className="px-2.5 py-1 rounded-full bg-[#121215] border border-white/[0.08] text-xs font-mono font-semibold tabular-nums text-white">
                 {currentSpeedKmh} <span className="text-[11px] text-zinc-400 font-sans">km/h</span>
               </div>
+              {group && (
+                <button
+                  type="button"
+                  onClick={() => setChatOpen(true)}
+                  aria-label="Open convoy chat"
+                  className="relative h-9 px-2.5 sm:px-3 rounded-full bg-[#121215] hover:bg-[#18181b] border border-white/[0.08] text-xs font-medium text-white flex items-center gap-1.5 transition-colors"
+                >
+                  <MessageSquare className="w-3.5 h-3.5 text-[#0EA5E9]" />
+                  <span className="hidden sm:inline">Chat</span>
+                  {unreadChatCount > 0 && (
+                    <span className="min-w-[16px] h-4 px-1 rounded-full bg-[#0EA5E9] text-black text-[10px] font-bold flex items-center justify-center">
+                      {unreadChatCount > 9 ? '9+' : unreadChatCount}
+                    </span>
+                  )}
+                </button>
+              )}
+              <NotificationCenter />
               {group && (
                 <button
                   type="button"

@@ -2,26 +2,60 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { LayoutDashboard, Navigation, Map, Users, Bell, Flag, X, LogOut } from 'lucide-react';
+import {
+  Clock,
+  Flag,
+  Home,
+  LogOut,
+  Map,
+  Navigation,
+  User,
+  Users,
+  X,
+} from 'lucide-react';
 import { useGroup } from '@/hooks/useGroup';
 import { useGlobalRally } from './GlobalRallyContext';
 
-const TABS = [
-  { label: 'Dashboard', href: '/dashboard', matchPaths: ['/dashboard'], icon: LayoutDashboard },
+const SOLO_TABS = [
+  { label: 'Home', href: '/dashboard', matchPaths: ['/dashboard'], icon: Home },
+  {
+    label: 'Activities',
+    href: '/dashboard/activities',
+    matchPaths: ['/dashboard/activities', '/dashboard/history'],
+    icon: Clock,
+  },
+  {
+    label: 'Account',
+    href: '/dashboard/settings',
+    matchPaths: ['/dashboard/settings'],
+    icon: User,
+  },
+] as const;
+
+const RALLY_TABS = [
+  { label: 'Home', href: '/dashboard', matchPaths: ['/dashboard'], icon: Home },
   { label: 'Live Trip', href: '/dashboard/trip', matchPaths: ['/dashboard/trip'], icon: Navigation },
   { label: 'Route', href: '/dashboard/route', matchPaths: ['/dashboard/route'], icon: Map },
   { label: 'Members', href: '/dashboard/members', matchPaths: ['/dashboard/members'], icon: Users },
-  { label: 'Alerts', href: '/dashboard/alerts', matchPaths: ['/dashboard/alerts'], icon: Bell },
 ] as const;
 
 export default function BottomNav() {
   const pathname = usePathname();
   const { group } = useGroup();
   const { actionMode, busy, openModal } = useGlobalRally();
-  const hasUnreadAlerts = Boolean(
-    group?.alerts?.some((a) => !a.isRead && a.status === 'active')
+
+  const hasActiveRally = Boolean(
+    group &&
+      group.id &&
+      group.id !== 'preview' &&
+      group.tripStatus !== 'COMPLETED' &&
+      group.tripStatus !== 'CANCELLED'
   );
-  const showMobileRallyBar = Boolean(actionMode && group && pathname !== '/dashboard/trip');
+
+  const tabs = hasActiveRally ? RALLY_TABS : SOLO_TABS;
+  const showMobileRallyBar = Boolean(
+    hasActiveRally && actionMode && group && pathname !== '/dashboard/trip'
+  );
 
   return (
     <nav
@@ -65,9 +99,16 @@ export default function BottomNav() {
           </button>
         </div>
       )}
-      <div className="grid grid-cols-5 items-center px-2 pt-2">
-        {TABS.map((tab) => {
-          const active = tab.matchPaths.some((p) => pathname === p);
+
+      <div
+        className={`grid items-center px-2 pt-2 ${
+          hasActiveRally ? 'grid-cols-4' : 'grid-cols-3'
+        }`}
+      >
+        {tabs.map((tab) => {
+          const active = tab.matchPaths.some((p) =>
+            p === '/dashboard' ? pathname === p : pathname.startsWith(p)
+          );
           const Icon = tab.icon;
           return (
             <Link
@@ -79,12 +120,7 @@ export default function BottomNav() {
                   : 'text-zinc-500 hover:text-zinc-300 flex flex-col items-center gap-1 text-[10px] font-medium min-h-[44px] justify-center transition-colors'
               }
             >
-              <div className="relative">
-                <Icon className="w-5 h-5" />
-                {tab.label === 'Alerts' && hasUnreadAlerts && (
-                  <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#EF4444]" />
-                )}
-              </div>
+              <Icon className="w-5 h-5" />
               <span>{tab.label}</span>
               <span
                 className={`w-1 h-1 rounded-full ${

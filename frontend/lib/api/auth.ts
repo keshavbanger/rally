@@ -11,3 +11,10 @@ export function getMe(): Promise<MeResponse> {
 export function updateMe(input: { full_name?: string; avatar_url?: string }): Promise<MeResponse> {
   return api.patch<MeResponse>('/auth/me', input);
 }
+
+export function updateSettingsProfile(input: {
+  full_name?: string;
+  avatar_url?: string;
+}): Promise<MeResponse> {
+  return api.patch<MeResponse>('/settings/profile', input);
+}

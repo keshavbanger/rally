@@ -34,7 +34,18 @@ export interface ClientQuickActionMessage {
   };
 }
 
-export type ClientMessage = ClientLocationUpdateMessage | ClientHeartbeatMessage | ClientQuickActionMessage;
+export interface ClientChatMessage {
+  type: 'chat_message';
+  data: {
+    text: string;
+  };
+}
+
+export type ClientMessage =
+  | ClientLocationUpdateMessage
+  | ClientHeartbeatMessage
+  | ClientQuickActionMessage
+  | ClientChatMessage;
 
 // ---- Server -> client -------------------------------------------------
 
@@ -194,6 +205,35 @@ export interface ServerQuickActionAckMessage {
   data: { accepted: boolean; action: string; created_at: string };
 }
 
+export interface ServerChatMessage {
+  type: 'chat_message';
+  data: {
+    id: string;
+    user_id: string;
+    text: string;
+    created_at: string;
+  };
+}
+
+export interface ServerChatAckMessage {
+  type: 'chat_message_ack';
+  data: { id: string; accepted: boolean; created_at: string };
+}
+
+export interface ServerSuggestionCreatedMessage {
+  type: 'suggestion_created';
+  data: {
+    id: string;
+    group_id: string;
+    user_id: string;
+    suggested_by: string;
+    name: string;
+    latitude: number;
+    longitude: number;
+    created_at: string;
+  };
+}
+
 export interface ServerErrorMessage {
   type: 'error';
   data: { code: string; message: string };
@@ -288,6 +328,9 @@ export type ServerMessage =
   | ServerReadinessUpdatedMessage
   | ServerQuickActionMessage
   | ServerQuickActionAckMessage
+  | ServerChatMessage
+  | ServerChatAckMessage
+  | ServerSuggestionCreatedMessage
   | ServerErrorMessage;
 
 export type ConnectionStatus = 'CONNECTING' | 'CONNECTED' | 'DISCONNECTED' | 'RECONNECTING' | 'ERROR';

@@ -14,6 +14,7 @@ import {
   Copy,
   LocateFixed,
   MapPin,
+  MessageSquare,
   Navigation,
   Plus,
   Route as RouteIcon,
@@ -34,6 +35,8 @@ import * as groupsApi from '@/lib/api/groups';
 import * as notificationsApi from '@/lib/api/notifications';
 import * as tripsApi from '@/lib/api/trips';
 import type { ApiNotification, TripHistoryItem } from '@/lib/api/types';
+import NotificationCenter from '@/components/dashboard/NotificationCenter';
+import { useGlobalRally } from '@/components/dashboard/GlobalRallyContext';
 import SOSBanner from '@/components/dashboard/SOSBanner';
 
 const LiveMap = dynamic(() => import('@/components/map/LiveMap'), {
@@ -48,6 +51,7 @@ const LiveMap = dynamic(() => import('@/components/map/LiveMap'), {
 export default function DashboardPage() {
   const { user } = useAuth();
   const { group, loading, service } = useGroup();
+  const { setChatOpen, unreadChatCount } = useGlobalRally();
   const { location, isTracking, gpsStatus } = useLocation(true);
   const { connectionStatus } = useRealtime();
 
@@ -288,17 +292,36 @@ export default function DashboardPage() {
               {connectionStatus === 'CONNECTED' ? 'Sync Live' : 'Standby'}
             </span>
 
-            {/* Mobile quick links to History & Settings (since BottomNav shows 5 primary tabs) */}
+            {group && (
+              <button
+                type="button"
+                onClick={() => setChatOpen(true)}
+                aria-label="Open convoy chat"
+                className="relative h-9 px-3 rounded-full bg-[#121215] hover:bg-[#18181b] border border-white/[0.08] flex items-center gap-1.5 text-xs font-medium text-white transition-colors"
+              >
+                <MessageSquare className="w-3.5 h-3.5 text-[#0EA5E9]" />
+                <span className="hidden sm:inline">Convoy Chat</span>
+                {unreadChatCount > 0 && (
+                  <span className="min-w-[16px] h-4 px-1 rounded-full bg-[#0EA5E9] text-black text-[10px] font-bold flex items-center justify-center">
+                    {unreadChatCount > 9 ? '9+' : unreadChatCount}
+                  </span>
+                )}
+              </button>
+            )}
+
+            <NotificationCenter />
+
+            {/* Mobile quick link to Activities */}
             <Link
-              href="/dashboard/history"
-              aria-label="Trip History"
+              href="/dashboard/activities"
+              aria-label="Activities"
               className="md:hidden w-9 h-9 rounded-full bg-[#121215] border border-white/[0.08] flex items-center justify-center text-zinc-300 hover:text-white"
             >
               <Clock className="w-4 h-4" />
             </Link>
             <Link
               href="/dashboard/settings"
-              aria-label="Profile & Settings"
+              aria-label="Account & Profile"
               className="md:hidden w-9 h-9 rounded-full bg-[#121215] border border-white/[0.08] flex items-center justify-center text-zinc-300 hover:text-white"
             >
               <Settings className="w-4 h-4" />

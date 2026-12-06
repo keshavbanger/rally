@@ -10,12 +10,14 @@ interface DestinationSuggestionsProps {
   groupId: string;
   isLeader: boolean;
   onDestinationApproved?: (newDestination: string, lat?: number, lng?: number) => void;
+  primaryMemberCta?: boolean;
 }
 
 export default function DestinationSuggestions({
   groupId,
   isLeader,
   onDestinationApproved,
+  primaryMemberCta = false,
 }: DestinationSuggestionsProps) {
   const [suggestions, setSuggestions] = useState<ApiDestinationSuggestion[]>([]);
   const [loading, setLoading] = useState(false);
@@ -124,14 +126,27 @@ export default function DestinationSuggestions({
             </span>
           )}
         </div>
-        <button
-          onClick={() => setShowModal(true)}
-          className="px-3 py-1.5 rounded-xl bg-white text-black text-xs font-semibold hover:bg-zinc-200 transition-colors flex items-center gap-1.5 shrink-0"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          Suggest
-        </button>
+        {!primaryMemberCta && (
+          <button
+            onClick={() => setShowModal(true)}
+            className="px-3 py-1.5 rounded-xl bg-white text-black text-xs font-semibold hover:bg-zinc-200 transition-colors flex items-center gap-1.5 shrink-0"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Suggest
+          </button>
+        )}
       </div>
+
+      {primaryMemberCta && !isLeader && (
+        <button
+          type="button"
+          onClick={() => setShowModal(true)}
+          className="w-full min-h-[46px] px-4 py-3 rounded-xl bg-white text-black text-xs sm:text-sm font-semibold hover:bg-zinc-200 transition-colors flex items-center justify-center gap-2"
+        >
+          <Plus className="w-4 h-4" />
+          <span>Suggest Alternative Route / Stop</span>
+        </button>
+      )}
 
       {actionError && (
         <div className="p-3 rounded-xl bg-red-950/30 border border-red-500/30 text-red-400 text-xs flex items-center gap-2">

@@ -16,6 +16,7 @@ import {
 import RequireGroup from '@/components/dashboard/RequireGroup';
 import MemberCard from '@/components/dashboard/MemberCard';
 import ConfirmModal from '@/components/dashboard/ConfirmModal';
+import NotificationCenter from '@/components/dashboard/NotificationCenter';
 import TransferLeadershipModal from '@/components/dashboard/TransferLeadershipModal';
 import { useLocation } from '@/hooks/useLocation';
 import { groupService } from '@/lib/group/groupService';
@@ -117,6 +118,7 @@ function MembersContent({ group }: { group: Group }) {
               <UserPlus className="w-3.5 h-3.5" />
               <span>Invite</span>
             </button>
+            <NotificationCenter />
           </div>
         </div>
       </header>

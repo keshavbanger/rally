@@ -18,7 +18,7 @@ import json
 import logging
 import time
 import uuid
-from typing import Callable, List, Optional
+from typing import Any, Callable, List, Optional
 
 from pydantic import ValidationError
 from redis.asyncio import Redis
@@ -215,6 +215,39 @@ async def _handle_quick_action(
     return {"type": "quick_action_ack", "data": {"accepted": True, "action": action, "created_at": created_at}}
 
 
+async def _handle_chat_message(
+    *,
+    envelope: ClientEnvelope,
+    redis: Optional[Redis],
+    ctx: Any,
+    scope_id: str,
+) -> dict:
+    payload = envelope.data or {}
+    text = str(payload.get("text") or "").strip()
+    if not text:
+        return build_error(ErrorCode.INVALID_MESSAGE, "Chat message text cannot be empty.")
+    text = text[:500]
+    created_at = datetime.now(timezone.utc).isoformat()
+    msg_id = f"chat-{ctx.user_id}-{int(time.time() * 1000)}"
+    event = {
+        "type": "chat_message",
+        "data": {
+            "id": msg_id,
+            "user_id": str(ctx.user_id),
+            "text": text,
+            "created_at": created_at,
+        },
+    }
+    try:
+        await publish_event(redis, scope_id, event, exclude_user_id=str(ctx.user_id))
+    except Exception:
+        logger.warning("Failed to broadcast chat_message for scope %s", scope_id)
+    return {
+        "type": "chat_message_ack",
+        "data": {"id": msg_id, "accepted": True, "created_at": created_at},
+    }
+
+
 async def handle_client_message(
     *,
     raw: str,
@@ -277,6 +310,9 @@ async def handle_client_message(
 
     if envelope.type == "quick_action":
         return await _handle_quick_action(envelope=envelope, redis=redis, ctx=ctx, scope_id=str(ctx.trip_id))
+
+    if envelope.type == "chat_message":
+        return await _handle_chat_message(envelope=envelope, redis=redis, ctx=ctx, scope_id=str(ctx.trip_id))
 
     return build_error(ErrorCode.INVALID_MESSAGE, f"Unknown message type: {envelope.type!r}")
 
@@ -551,6 +587,9 @@ async def handle_group_client_message(
 
     if envelope.type == "quick_action":
         return await _handle_quick_action(envelope=envelope, redis=redis, ctx=ctx, scope_id=scope_id)
+
+    if envelope.type == "chat_message":
+        return await _handle_chat_message(envelope=envelope, redis=redis, ctx=ctx, scope_id=scope_id)
 
     return build_error(ErrorCode.INVALID_MESSAGE, f"Unknown message type: {envelope.type!r}")
 

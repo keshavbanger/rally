@@ -1839,6 +1839,12 @@ class RallyGroupService implements GroupService {
     }
   }
 
+  sendChatMessage(text: string): void {
+    const clean = text.trim();
+    if (!clean) return;
+    this.socket?.sendChatMessage(clean);
+  }
+
   /** The most recent dashboard response backing the current `group` —
    * kept in sync with it (refreshed just before rebuildGroup() runs), so
    * pages that need route/eta/weather/notifications detail beyond the

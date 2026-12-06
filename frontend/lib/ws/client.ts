@@ -145,6 +145,12 @@ export class TripSocket {
     this.send({ type: 'quick_action', data });
   }
 
+  sendChatMessage(text: string): void {
+    const clean = text.trim();
+    if (!clean) return;
+    this.send({ type: 'chat_message', data: { text: clean } });
+  }
+
   private send(message: ClientMessage): void {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(message));

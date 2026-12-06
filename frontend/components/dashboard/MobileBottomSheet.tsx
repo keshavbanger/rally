@@ -13,12 +13,14 @@ import {
   Flag,
   LocateFixed,
   MapPin,
+  MessageSquare,
   Navigation,
   Route as RouteIcon,
 } from 'lucide-react';
 import type { Group } from '@/lib/mock/types';
 import type { GpsStatus } from '@/hooks/useLocation';
 import { calculateDistanceMeters, formatRelativeDistance } from '@/lib/geo/distance';
+import { useGlobalRally } from './GlobalRallyContext';
 
 export type QuickActionKind = 'fuel_stop' | 'hazard_flat' | 'quick_break' | 'drop_pin';
 
@@ -64,6 +66,7 @@ export default function MobileBottomSheet({
   actionError = null,
 }: MobileBottomSheetProps) {
   const [copiedCode, setCopiedCode] = useState(false);
+  const { setChatOpen, unreadChatCount } = useGlobalRally();
 
   const currentMember = group.members.find((m) => m.isCurrentUser);
   const hasMeetup = Boolean(group.meetupName && group.meetupLat && group.meetupLng);
@@ -405,34 +408,27 @@ export default function MobileBottomSheet({
             </Link>
           </div>
 
-          {/* Quick Convoy Pins / Actions */}
-          {onQuickAction && (
-            <div className="space-y-1.5">
-              <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-                Quick Convoy Signals
-              </span>
-              <div className="grid grid-cols-4 gap-2">
-                {(
-                  [
-                    { id: 'fuel_stop', emoji: '⛽', label: 'Fuel' },
-                    { id: 'hazard_flat', emoji: '⚠️', label: 'Hazard' },
-                    { id: 'quick_break', emoji: '☕', label: 'Break' },
-                    { id: 'drop_pin', emoji: '📍', label: 'Pin' },
-                  ] as const
-                ).map((qa) => (
-                  <button
-                    key={qa.id}
-                    type="button"
-                    onClick={() => onQuickAction(qa.id)}
-                    className="rounded-xl bg-[#18181b] hover:bg-zinc-800 border border-white/[0.08] py-2 px-1 flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-zinc-200 transition-colors active:scale-95"
-                  >
-                    <span className="text-sm leading-none">{qa.emoji}</span>
-                    <span>{qa.label}</span>
-                  </button>
-                ))}
+          {/* Convoy Chat & Signals Launcher */}
+          <button
+            type="button"
+            onClick={() => setChatOpen(true)}
+            className="w-full rounded-xl bg-[#18181b] hover:bg-zinc-800 border border-white/[0.08] px-3.5 py-2.5 flex items-center justify-between gap-3 transition-colors"
+          >
+            <div className="flex items-center gap-2.5">
+              <MessageSquare className="w-4 h-4 text-[#0EA5E9] shrink-0" />
+              <div className="text-left">
+                <p className="text-xs font-semibold text-white">Convoy Chat &amp; Quick Signals</p>
+                <p className="text-[11px] text-zinc-400">Message riders or send fuel/hazard alerts</p>
               </div>
             </div>
-          )}
+            {unreadChatCount > 0 ? (
+              <span className="px-2 py-0.5 rounded-full bg-[#0EA5E9] text-black text-[10px] font-bold">
+                {unreadChatCount} new
+              </span>
+            ) : (
+              <span className="text-[11px] text-zinc-400">Open</span>
+            )}
+          </button>
 
           {/* Clean Monochrome Readiness Bar */}
           <div className="rounded-2xl bg-[#18181b] border border-white/[0.08] p-3.5 space-y-2">

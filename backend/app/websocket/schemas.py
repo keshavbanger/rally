@@ -436,4 +436,29 @@ def build_route_updated(
             "duration_seconds": duration_seconds,
             "updated_at": datetime.now(timezone.utc).isoformat(),
         },
-    }
+    }
+
+
+def build_suggestion_created(
+    suggestion_id: Any,
+    group_id: Any,
+    user_id: Any,
+    suggested_by: str,
+    name: str,
+    latitude: float,
+    longitude: float,
+) -> Dict[str, Any]:
+    return {
+        "type": "suggestion_created",
+        "data": {
+            "id": str(suggestion_id),
+            "group_id": str(group_id),
+            "user_id": str(user_id),
+            "suggested_by": suggested_by,
+            "name": name,
+            "latitude": float(latitude),
+            "longitude": float(longitude),
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        },
+    }
+

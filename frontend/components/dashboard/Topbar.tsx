@@ -2,11 +2,13 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Wifi, WifiOff, Siren } from 'lucide-react';
+import { MessageSquare, Siren, Wifi, WifiOff } from 'lucide-react';
 import type { Group } from '@/lib/mock/types';
 import { useLocation } from '@/hooks/useLocation';
 import { rallyGroupService } from '@/lib/realtime/RallyGroupService';
 import type { ConnectionStatus } from '@/lib/ws/types';
+import NotificationCenter from './NotificationCenter';
+import { useGlobalRally } from './GlobalRallyContext';
 
 interface TopbarProps {
   group: Group | null;
@@ -15,16 +17,19 @@ interface TopbarProps {
 }
 
 const GPS_STYLE = {
-  active:      { dot: 'bg-emerald-400', text: 'text-emerald-400', label: 'GPS Active' },
-  off:         { dot: 'bg-muted-foreground', text: 'text-muted-foreground', label: 'GPS Off' },
-  waiting:     { dot: 'bg-amber-400 animate-pulse', text: 'text-amber-400', label: 'Waiting for GPS' },
-  unavailable: { dot: 'bg-red-400', text: 'text-red-400', label: 'GPS Unavailable' },
-  denied:      { dot: 'bg-red-400', text: 'text-red-400', label: 'Location Denied' },
+  active: { dot: 'bg-[#10B981]', text: 'text-[#10B981]', label: 'GPS Active' },
+  off: { dot: 'bg-zinc-500', text: 'text-zinc-400', label: 'GPS Off' },
+  waiting: { dot: 'bg-[#F59E0B] animate-pulse', text: 'text-[#F59E0B]', label: 'Waiting GPS' },
+  unavailable: { dot: 'bg-[#EF4444]', text: 'text-[#EF4444]', label: 'GPS Unavailable' },
+  denied: { dot: 'bg-[#EF4444]', text: 'text-[#EF4444]', label: 'Location Denied' },
 };
 
 export default function Topbar({ group, online, gpsState }: TopbarProps) {
   const { location, isTracking, gpsStatus } = useLocation(false);
-  const [wsStatus, setWsStatus] = useState<ConnectionStatus>(() => rallyGroupService.getConnectionStatus());
+  const { setChatOpen, unreadChatCount } = useGlobalRally();
+  const [wsStatus, setWsStatus] = useState<ConnectionStatus>(() =>
+    rallyGroupService.getConnectionStatus()
+  );
 
   useEffect(() => {
     return rallyGroupService.subscribeConnectionStatus(setWsStatus);
@@ -41,41 +46,63 @@ export default function Topbar({ group, online, gpsState }: TopbarProps) {
     return 'off';
   })();
 
-  const derivedOnline = online !== undefined ? online : (wsStatus === 'CONNECTED' || wsStatus === 'DISCONNECTED');
+  const derivedOnline =
+    online !== undefined
+      ? online
+      : wsStatus === 'CONNECTED' || wsStatus === 'DISCONNECTED';
   const gps = GPS_STYLE[derivedGpsState];
   const hasSOS = Boolean(group?.activeSOS && group.activeSOS.length > 0);
 
   return (
-    <header className="sticky top-0 z-30 h-14 px-4 md:px-6 flex items-center justify-between bg-card/90 backdrop-blur-md border-b border-border">
+    <header className="sticky top-0 z-30 h-14 px-4 md:px-6 flex items-center justify-between bg-black/85 backdrop-blur-xl border-b border-white/[0.08] text-white">
       <div className="flex items-center gap-3 min-w-0">
-        <p className="text-sm font-semibold text-foreground truncate">
+        <p className="text-sm font-semibold text-white truncate">
           {group?.name ?? 'RALLY'}
         </p>
         {hasSOS && (
           <Link
             href="/dashboard/trip"
-            className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-red-600 text-white text-[11px] font-black uppercase tracking-wider animate-pulse shadow-[0_0_12px_rgba(239,68,68,0.6)]"
+            className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#EF4444] text-white text-[11px] font-bold uppercase tracking-wider animate-pulse"
           >
             <Siren className="w-3.5 h-3.5" />
-            SOS Active ({group?.activeSOS?.length})
+            SOS ({group?.activeSOS?.length})
           </Link>
         )}
       </div>
 
-      <div className="flex items-center gap-4 shrink-0">
+      <div className="flex items-center gap-2.5 shrink-0">
         <span
           className={`hidden sm:inline-flex items-center gap-1.5 text-xs font-medium ${
-            derivedOnline ? 'text-muted-foreground' : 'text-red-400'
+            derivedOnline ? 'text-zinc-400' : 'text-[#EF4444]'
           }`}
         >
           {derivedOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
-          {derivedOnline ? 'Connected' : 'Reconnecting…'}
+          {derivedOnline ? 'Live' : 'Reconnecting'}
         </span>
 
-        <span className={`inline-flex items-center gap-1.5 text-xs font-medium ${gps.text}`}>
+        <span className={`hidden sm:inline-flex items-center gap-1.5 text-xs font-medium ${gps.text}`}>
           <span className={`w-1.5 h-1.5 rounded-full ${gps.dot}`} />
           {gps.label}
         </span>
+
+        {group && (
+          <button
+            type="button"
+            onClick={() => setChatOpen(true)}
+            aria-label="Open convoy chat"
+            className="relative h-9 px-3 rounded-full bg-[#121215] hover:bg-[#18181b] border border-white/[0.08] flex items-center gap-1.5 text-xs font-medium text-white transition-colors"
+          >
+            <MessageSquare className="w-3.5 h-3.5 text-[#0EA5E9]" />
+            <span className="hidden sm:inline">Chat</span>
+            {unreadChatCount > 0 && (
+              <span className="min-w-[16px] h-4 px-1 rounded-full bg-[#0EA5E9] text-black text-[10px] font-bold flex items-center justify-center">
+                {unreadChatCount > 9 ? '9+' : unreadChatCount}
+              </span>
+            )}
+          </button>
+        )}
+
+        <NotificationCenter />
       </div>
     </header>
   );

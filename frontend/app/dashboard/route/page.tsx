@@ -10,6 +10,7 @@ import {
   MapPin, Flag, Circle, LocateFixed, Layers,
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
+import NotificationCenter from '@/components/dashboard/NotificationCenter';
 import RequireGroup from '@/components/dashboard/RequireGroup';
 import DestinationSuggestions from '@/components/dashboard/DestinationSuggestions';
 
@@ -564,16 +565,30 @@ export default function RoutePage() {
                     <ArrowLeft className="w-4 h-4 text-white" />
                   </Link>
                   <div className="min-w-0">
-                    <h1 className="text-xs sm:text-sm font-semibold text-white truncate">
-                      Route &amp; Meetup Planner
-                    </h1>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h1 className="text-xs sm:text-sm font-semibold text-white truncate">
+                        Route Planner
+                      </h1>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                          isLeader
+                            ? 'bg-[#F59E0B]/15 border-[#F59E0B]/40 text-[#F59E0B]'
+                            : 'bg-white/[0.06] border-white/[0.08] text-zinc-300'
+                        }`}
+                      >
+                        {isLeader ? '👑 Convoy Leader' : 'Convoy Member'}
+                      </span>
+                    </div>
                     <p className="text-[11px] text-zinc-400 truncate">
                       {group.name}
                     </p>
                   </div>
                 </div>
-                <div className="px-3 py-1 rounded-full bg-[#121215] border border-white/[0.08] shrink-0">
-                  {renderStatus()}
+                <div className="flex items-center gap-2 shrink-0">
+                  <div className="hidden sm:block px-3 py-1 rounded-full bg-[#121215] border border-white/[0.08]">
+                    {renderStatus()}
+                  </div>
+                  <NotificationCenter />
                 </div>
               </div>
             </div>
@@ -719,7 +734,8 @@ export default function RoutePage() {
                     <DestinationSuggestions
                       groupId={group.id}
                       isLeader={isLeader}
-                      onDestinationApproved={(newDest, lat, lng) => {
+                      primaryMemberCta={!isLeader}
+                      onDestinationApproved={(newDest: string, lat?: number, lng?: number) => {
                         if (lat && lng) {
                           setDestination({ name: newDest, latitude: lat, longitude: lng });
                         }
@@ -729,8 +745,33 @@ export default function RoutePage() {
                   </CardErrorBoundary>
                 )}
 
-                {/* ── Stop list ──────────────────────────────────────────────── */}
-                {!routeReady && (
+                {/* ── Role-Based Route Planner (Leader) vs Read-Only Route View (Member) ── */}
+                {!isLeader && (
+                  <div className="rounded-2xl border border-white/[0.08] bg-[#18181b] p-4 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-white">Official Convoy Route</span>
+                      <span className="text-[10px] font-medium px-2 py-0.5 rounded bg-white/[0.06] text-zinc-400">
+                        Leader Controlled
+                      </span>
+                    </div>
+                    <p className="text-xs text-zinc-300">
+                      {destination?.name
+                        ? `Destination: ${destination.name}`
+                        : 'Waiting for the convoy leader to set the official route.'}
+                    </p>
+                    {waypoints.length > 0 && (
+                      <p className="text-[11px] text-zinc-400">
+                        Stops: {waypoints.map((w) => w.dest?.name?.split(',')[0]).filter(Boolean).join(' -> ')}
+                      </p>
+                    )}
+                    <p className="text-[11px] text-zinc-500">
+                      Use &ldquo;Suggest Alternative Route / Stop&rdquo; above to propose a change to the leader.
+                    </p>
+                  </div>
+                )}
+
+                {/* ── Stop list (Leader only) ──────────────────────────────────────────────── */}
+                {isLeader && !routeReady && (
                   <div className="space-y-3">
                     <h2 className="text-[11px] font-medium text-zinc-500 tracking-wider uppercase">
                       Plan your route
@@ -911,7 +952,7 @@ export default function RoutePage() {
                   </div>
                 )}
 
-                {/* ── Route alternatives ─────────────────────────────────────── */}
+                {/* ── Route alternatives (Leader edits; Members view synced route) */}
                 {routeReady && (
                   <div className="space-y-4">
 
@@ -940,7 +981,9 @@ export default function RoutePage() {
                         return (
                           <button
                             key={route.id}
+                            disabled={!isLeader}
                             onClick={() => {
+                              if (!isLeader) return;
                               setSelectedRouteId(route.id);
                               if (isLeader && group?.id && destination) {
                                 void groupService.savePlannedRoute(group.id, {
@@ -1006,23 +1049,30 @@ export default function RoutePage() {
                     </div>
 
                     <div className="flex gap-3 pt-2">
-                      <button
-                        onClick={handleReset}
-                        className="min-h-[48px] px-4 py-3.5 rounded-xl bg-[#18181b] border border-white/[0.08] text-white text-sm font-semibold hover:bg-zinc-800 transition-colors"
-                      >
-                        Change
-                      </button>
-                      <button
-                        onClick={handleStartTrip}
-                        disabled={!selectedRouteId || !isLeader}
-                        className="min-h-[48px] flex-1 py-3.5 rounded-xl bg-[#0EA5E9] text-black text-sm font-semibold hover:bg-sky-400 transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
-                      >
-                        {isLeader ? (
-                          <>Start Convoy Trip <ArrowRight className="w-4 h-4" /></>
-                        ) : (
-                          'Leader Only'
-                        )}
-                      </button>
+                      {isLeader && (
+                        <button
+                          onClick={handleReset}
+                          className="min-h-[48px] px-4 py-3.5 rounded-xl bg-[#18181b] border border-white/[0.08] text-white text-sm font-semibold hover:bg-zinc-800 transition-colors"
+                        >
+                          Change
+                        </button>
+                      )}
+                      {isLeader ? (
+                        <button
+                          onClick={handleStartTrip}
+                          disabled={!selectedRouteId}
+                          className="min-h-[48px] flex-1 py-3.5 rounded-xl bg-[#0EA5E9] text-black text-sm font-semibold hover:bg-sky-400 transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+                        >
+                          Set Convoy Route &amp; Start Trip <ArrowRight className="w-4 h-4" />
+                        </button>
+                      ) : (
+                        <Link
+                          href="/dashboard/trip"
+                          className="min-h-[48px] flex-1 py-3.5 rounded-xl bg-white text-black text-sm font-semibold hover:bg-zinc-200 transition-colors flex items-center justify-center gap-2"
+                        >
+                          View on Live Map <ArrowRight className="w-4 h-4" />
+                        </Link>
+                      )}
                     </div>
                   </div>
                 )}
